@@ -6,6 +6,8 @@ const PROFILE_PREFIX = 'pocketaxe:profile:';
 export const DEFAULT_NECK_CALIBRATION: NeckCalibration = {
   leftAlpha: 0,
   rightAlpha: -45,
+  rightBeta: 0,
+  rightGamma: 0,
   motionSlideEnabled: true,
   neutralBeta: 0,
   neutralGamma: 0,

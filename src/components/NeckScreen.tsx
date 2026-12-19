@@ -112,6 +112,14 @@ export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
 
   // Sliding 6-fret window state (1..10 -> shows baseFret .. baseFret + 5)
   const [baseFret, setBaseFret] = useState<number>(1);
+  const [reversedFrets, setReversedFrets] = useState<boolean>(() => {
+    try {
+      const stored = window.localStorage.getItem('pocketaxe:neckReversed');
+      return stored === null ? true : stored === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [motionEnabled, setMotionEnabled] = useState<boolean>(true);
   const [activeFingers, setActiveFingers] = useState<ActiveFinger[]>([]);
   const [bend, setBend] = useState<number>(0);
@@ -123,6 +131,7 @@ export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
 
   // Refs for low-latency sensor & pointer callbacks
   const baseFretRef = useRef<number>(baseFret);
+  const reversedFretsRef = useRef<boolean>(reversedFrets);
   const motionEnabledRef = useRef<boolean>(motionEnabled);
   const calibrationRef = useRef<NeckCalibration>(calibration);
   const bendRef = useRef<number>(bend);
@@ -132,6 +141,10 @@ export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
   useEffect(() => {
     baseFretRef.current = baseFret;
   }, [baseFret]);
+
+  useEffect(() => {
+    reversedFretsRef.current = reversedFrets;
+  }, [reversedFrets]);
 
   useEffect(() => {
     motionEnabledRef.current = motionEnabled;
@@ -238,12 +251,23 @@ export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
     const onOrientation = (e: DeviceOrientationEvent) => {
       const cal = calibrationRef.current;
 
-      // 1. Left-to-right yaw motion shifts the 6-fret window
-      if (motionEnabledRef.current && cal.motionSlideEnabled && e.alpha !== null) {
-        const totalArc = shortestSignedAngle(cal.leftAlpha, cal.rightAlpha);
-        if (Math.abs(totalArc) >= 8) {
-          const currentShift = shortestSignedAngle(cal.leftAlpha, e.alpha);
-          const progress = clamp(currentShift / totalArc, 0, 1);
+      // 1. Full 3D calibrated orientation arc (alpha, beta, gamma) -> zero-drift fret sliding
+      if (
+        motionEnabledRef.current &&
+        cal.motionSlideEnabled &&
+        (e.alpha !== null || e.beta !== null || e.gamma !== null)
+      ) {
+        const vA = shortestSignedAngle(cal.leftAlpha, cal.rightAlpha);
+        const vB = (cal.rightBeta ?? cal.neutralBeta) - cal.neutralBeta;
+        const vG = (cal.rightGamma ?? cal.neutralGamma) - cal.neutralGamma;
+        const magSq = vA * vA + vB * vB + vG * vG;
+
+        if (magSq >= 36) {
+          const dA = shortestSignedAngle(cal.leftAlpha, e.alpha ?? cal.leftAlpha);
+          const dB = (e.beta ?? cal.neutralBeta) - cal.neutralBeta;
+          const dG = (e.gamma ?? cal.neutralGamma) - cal.neutralGamma;
+          const dot = dA * vA + dB * vB + dG * vG;
+          const progress = clamp(dot / magSq, 0, 1);
           const targetFloat = 1 + progress * (MAX_BASE_FRET - 1);
           const currentBase = baseFretRef.current;
 
@@ -317,7 +341,9 @@ export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
       const span = Math.max(0.35, maxTouchNorm - minTouchNorm);
       const xNorm = clamp((xRaw - minTouchNorm) / span, 0, 0.9999);
       const col = Math.floor(xNorm * VISIBLE_FRETS);
-      const fret = baseFretRef.current + col;
+      const fret = reversedFretsRef.current
+        ? baseFretRef.current + VISIBLE_FRETS - 1 - col
+        : baseFretRef.current + col;
 
       return { stringIndex, fret };
     },
@@ -466,9 +492,26 @@ export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
     });
   }, [syncFingersAndSend]);
 
+  const handleToggleFretOrder = useCallback(() => {
+    setReversedFrets((prev) => {
+      const next = !prev;
+      reversedFretsRef.current = next;
+      try {
+        window.localStorage.setItem('pocketaxe:neckReversed', String(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, []);
+
   const isConnected = connStatus === 'connected';
-  const visibleFrets = Array.from({ length: VISIBLE_FRETS }, (_, i) => baseFret + i);
+  const visibleFrets = Array.from({ length: VISIBLE_FRETS }, (_, i) =>
+    reversedFrets ? baseFret + VISIBLE_FRETS - 1 - i : baseFret + i,
+  );
   const guideFrets = guideChord ? CHORD_MAP[guideChord].frets : null;
+  const fretToCol = (fret: number) =>
+    reversedFrets ? baseFret + VISIBLE_FRETS - 1 - fret : fret - baseFret;
 
   // Build quick lookup of pressed positions inside the visible 6-fret window
   const pressedSet = new Set<string>();
@@ -490,23 +533,34 @@ export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
             className="hud-btn"
             onClick={() => shiftBaseFret(-1)}
             disabled={baseFret <= 1}
-            aria-label="Shift neck left (lower frets)"
+            aria-label="Shift to lower frets"
           >
             ◀
           </button>
           <span className="hud-fret-range">
-            F{baseFret}–{baseFret + VISIBLE_FRETS - 1}
+            {reversedFrets
+              ? `F${baseFret + VISIBLE_FRETS - 1}–${baseFret}`
+              : `F${baseFret}–${baseFret + VISIBLE_FRETS - 1}`}
           </span>
           <button
             type="button"
             className="hud-btn"
             onClick={() => shiftBaseFret(1)}
             disabled={baseFret >= MAX_BASE_FRET}
-            aria-label="Shift neck right (higher frets)"
+            aria-label="Shift to higher frets"
           >
             ▶
           </button>
         </div>
+
+        <button
+          type="button"
+          className="hud-btn"
+          onClick={handleToggleFretOrder}
+          title="Flip fret numbering direction"
+        >
+          {reversedFrets ? '6→1' : '1→6'}
+        </button>
 
         <button
           type="button"
@@ -584,14 +638,21 @@ export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
 
         <div
           ref={fretboardRef}
-          className={`real-fretboard ${baseFret === 1 ? 'has-nut' : ''}`}
+          className={`real-fretboard ${baseFret === 1 ? 'has-nut' : ''} ${
+            reversedFrets ? 'is-reversed' : ''
+          }`}
           onPointerDown={handleFretboardPointerDown}
           onPointerMove={handleFretboardPointerMove}
           onPointerUp={handleFretboardPointerUp}
           onPointerCancel={handleFretboardPointerUp}
         >
-          {/* Left ivory bone Nut when at Fret 1 */}
-          {baseFret === 1 && <div className="ivory-nut" aria-hidden="true" />}
+          {/* Ivory bone Nut (on right when 6→1, on left when 1→6) */}
+          {baseFret === 1 && (
+            <div
+              className={`ivory-nut ${reversedFrets ? 'is-right' : ''}`}
+              aria-hidden="true"
+            />
+          )}
 
           {/* Background fret columns with metallic fret wires & pearloid inlays */}
           <div className="fret-columns" aria-hidden="true">
@@ -640,7 +701,7 @@ export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
               {STRINGS.map((str) => {
                 const targetFret = guideFrets[str.index];
                 if (targetFret === null || targetFret === 0) return null;
-                const colIdx = targetFret - baseFret;
+                const colIdx = fretToCol(targetFret);
                 if (colIdx < 0 || colIdx >= VISIBLE_FRETS) return null;
                 const isMatched =
                   holdGuide || pressedSet.has(`${str.index}:${targetFret}`);
@@ -661,7 +722,7 @@ export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
           {/* Active fingertip touch dots */}
           <div className="neck-markers-layer" aria-hidden="true">
             {activeFingers.map((finger) => {
-              const colIdx = finger.fret - baseFret;
+              const colIdx = fretToCol(finger.fret);
               if (colIdx < 0 || colIdx >= VISIBLE_FRETS) return null;
               return (
                 <div

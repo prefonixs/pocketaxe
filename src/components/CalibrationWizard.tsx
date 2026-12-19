@@ -46,6 +46,11 @@ export function CalibrationWizard({
   }, []);
 
   const yawDeltaDeg = shortestSignedAngle(draft.leftAlpha, liveAlpha);
+  const arc3dDeg = Math.hypot(
+    yawDeltaDeg,
+    liveBeta - draft.neutralBeta,
+    liveGamma - draft.neutralGamma,
+  );
   const liveTiltDeltaDeg = Math.hypot(
     liveBeta - draft.neutralBeta,
     liveGamma - draft.neutralGamma,
@@ -62,12 +67,21 @@ export function CalibrationWizard({
   };
 
   const handleCaptureRight = (useDefaultArc: boolean) => {
-    const rightAlpha = useDefaultArc
-      ? (draft.leftAlpha - 45 + 360) % 360
-      : Math.abs(yawDeltaDeg) < 8
-        ? (draft.leftAlpha - 45 + 360) % 360
-        : Math.round(liveAlpha * 10) / 10;
-    setDraft((prev) => ({ ...prev, rightAlpha }));
+    if (useDefaultArc || arc3dDeg < 6) {
+      setDraft((prev) => ({
+        ...prev,
+        rightAlpha: (prev.leftAlpha - 45 + 360) % 360,
+        rightBeta: prev.neutralBeta,
+        rightGamma: prev.neutralGamma,
+      }));
+    } else {
+      setDraft((prev) => ({
+        ...prev,
+        rightAlpha: Math.round(liveAlpha * 10) / 10,
+        rightBeta: Math.round(liveBeta * 10) / 10,
+        rightGamma: Math.round(liveGamma * 10) / 10,
+      }));
+    }
     setStep(3);
   };
 
@@ -129,16 +143,17 @@ export function CalibrationWizard({
 
         {step === 1 && (
           <div className="wizard-body">
-            <h3>1. Far-Left Position (Nut / Frets 1–6)</h3>
+            <h3>1. Far Position (Frets 6–1 / Nut)</h3>
             <p className="muted-text">
               Hold the Neck phone in your left hand in <strong>landscape</strong> at your farthest
-              comfortable left reach (like reaching the top of a real guitar neck).
+              comfortable reach (like reaching the nut of a real guitar neck).
             </p>
             <div className="sensor-readout">
               {hasSensor ? (
                 <>
-                  <span>Yaw (α): <strong>{liveAlpha.toFixed(1)}°</strong></span>
-                  <span>Beta: <strong>{liveBeta.toFixed(1)}°</strong></span>
+                  <span>α: <strong>{liveAlpha.toFixed(1)}°</strong></span>
+                  <span>β: <strong>{liveBeta.toFixed(1)}°</strong></span>
+                  <span>γ: <strong>{liveGamma.toFixed(1)}°</strong></span>
                 </>
               ) : (
                 <span className="muted-text">
@@ -147,17 +162,17 @@ export function CalibrationWizard({
               )}
             </div>
             <button type="button" className="primary-btn full-width" onClick={handleCaptureLeft}>
-              Capture Left (Frets 1–6)
+              Capture Far Position (6–1)
             </button>
           </div>
         )}
 
         {step === 2 && (
           <div className="wizard-body">
-            <h3>2. Move Right Toward Body (Frets 10–15)</h3>
+            <h3>2. Near Body Position (Frets 15–10)</h3>
             <p className="muted-text">
-              Slide/pivot the Neck phone right toward the Body phone on your lap. Moving between
-              these two spots scrolls the 6-fret window smoothly with a haptic tick per fret!
+              Move the Neck phone along your natural playing arc closer to the Body phone. We track
+              your <strong>3D orientation angle</strong> (zero drift) between both positions.
             </p>
 
             <label className="toggle-row">
@@ -168,16 +183,16 @@ export function CalibrationWizard({
                   setDraft((prev) => ({ ...prev, motionSlideEnabled: e.target.checked }))
                 }
               />
-              <span>Enable left-to-right fret sliding</span>
+              <span>Enable 3D arm-arc fret sliding</span>
             </label>
 
             <div className="sensor-readout">
               {hasSensor ? (
                 <span>
-                  Yaw shift from left: <strong>{yawDeltaDeg.toFixed(1)}°</strong>
+                  3D angle arc from far: <strong>{arc3dDeg.toFixed(1)}°</strong>
                 </span>
               ) : (
-                <span className="muted-text">No live yaw sensor — default 45° arc ready.</span>
+                <span className="muted-text">No live orientation sensor — default 45° arc ready.</span>
               )}
             </div>
 
@@ -188,7 +203,7 @@ export function CalibrationWizard({
                 disabled={!hasSensor}
                 onClick={() => handleCaptureRight(false)}
               >
-                Capture Right ({hasSensor ? `${Math.abs(yawDeltaDeg).toFixed(0)}° arc` : 'N/A'})
+                Capture Near Body ({hasSensor ? `${arc3dDeg.toFixed(0)}° arc` : 'N/A'})
               </button>
               <button
                 type="button"

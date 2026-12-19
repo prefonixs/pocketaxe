@@ -41,10 +41,12 @@ export interface GuitarStatePacket {
 }
 
 export interface NeckCalibration {
-  /** Yaw angle (alpha) at far-left reach (Nut / Frets 1–6). */
+  /** Yaw/pitch/roll angles at far-left reach (Nut / Frets 6–1). */
   leftAlpha: number;
-  /** Yaw angle (alpha) when moved right toward Body (High Frets 10–15). */
+  /** Yaw/pitch/roll angles when moved right toward Body (High Frets 15–10). */
   rightAlpha: number;
+  rightBeta: number;
+  rightGamma: number;
   /** Enable left-to-right phone motion to slide the 6-fret window. */
   motionSlideEnabled: boolean;
   neutralBeta: number;

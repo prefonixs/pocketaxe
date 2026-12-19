@@ -1736,6 +1736,25 @@ button {
   pointer-events: none;
 }
 
+.ivory-nut.is-right {
+  left: auto;
+  right: 0;
+  border-right: none;
+  border-left: 2px solid #2b1d14;
+  box-shadow: -3px 0 8px rgba(0, 0, 0, 0.55);
+}
+
+.real-fretboard.is-reversed .neck-string-label {
+  left: auto;
+  right: 16px;
+}
+
+.real-fretboard.is-reversed .fret-wire-bar {
+  right: auto;
+  left: 0;
+  box-shadow: -2px 0 5px rgba(0, 0, 0, 0.55);
+}
+
 .fret-columns {
   position: absolute;
   inset: 0;
