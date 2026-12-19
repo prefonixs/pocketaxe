@@ -34,20 +34,18 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 async function deflateBytes(input: Uint8Array): Promise<Uint8Array> {
-  const cs = new CompressionStream('deflate-raw');
-  const writer = cs.writable.getWriter();
-  await writer.write(toArrayBuffer(input));
-  await writer.close();
-  const compressed = await new Response(cs.readable).arrayBuffer();
+  const stream = new Blob([toArrayBuffer(input)])
+    .stream()
+    .pipeThrough(new CompressionStream('deflate-raw'));
+  const compressed = await new Response(stream).arrayBuffer();
   return new Uint8Array(compressed);
 }
 
 async function inflateBytes(input: Uint8Array): Promise<Uint8Array> {
-  const ds = new DecompressionStream('deflate-raw');
-  const writer = ds.writable.getWriter();
-  await writer.write(toArrayBuffer(input));
-  await writer.close();
-  const decompressed = await new Response(ds.readable).arrayBuffer();
+  const stream = new Blob([toArrayBuffer(input)])
+    .stream()
+    .pipeThrough(new DecompressionStream('deflate-raw'));
+  const decompressed = await new Response(stream).arrayBuffer();
   return new Uint8Array(decompressed);
 }
 
