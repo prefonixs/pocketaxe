@@ -18,6 +18,7 @@ import type {
   ConnectionStatus,
   FretArray,
   LatencyStats,
+  PeerDiagnostics,
   TonePreset,
 } from '../types/guitar';
 import { PeerManager } from '../webrtc/PeerManager';
@@ -25,6 +26,7 @@ import { PairingPanel } from './PairingPanel';
 
 interface BodyScreenProps {
   onBack: () => void;
+  cssRotated?: boolean;
 }
 
 interface PointerTrack {
@@ -45,14 +47,20 @@ function mapSpeedToVelocity(pxPerMs: number): number {
   return clamp(0.25 + normalized * 0.75, 0.25, 1.0);
 }
 
-export function BodyScreen({ onBack }: BodyScreenProps) {
+export function BodyScreen({ onBack, cssRotated = false }: BodyScreenProps) {
   const synthRef = useRef<GuitarSynth | null>(null);
   const peerRef = useRef<PeerManager | null>(null);
   const localDeviceIdRef = useRef<string>(getOrCreateDeviceId());
+  const strumZoneRef = useRef<HTMLDivElement | null>(null);
   const laneRefs = useRef<(HTMLDivElement | null)[]>([]);
   const pointersRef = useRef<Map<number, PointerTrack>>(new Map());
   const vibeTimersRef = useRef<number[]>([]);
   const mutePointerIdRef = useRef<number | null>(null);
+  const cssRotatedRef = useRef<boolean>(cssRotated);
+
+  useEffect(() => {
+    cssRotatedRef.current = cssRotated;
+  }, [cssRotated]);
 
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -74,6 +82,10 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
     rttMs: null,
     oneWayMs: null,
     lastPongAt: null,
+  });
+  const [diagnostics, setDiagnostics] = useState<PeerDiagnostics>({
+    iceState: 'new',
+    candidateSummary: 'none yet',
   });
   const [pairError, setPairError] = useState<string | null>(null);
   const [offerCode, setOfferCode] = useState<string | null>(null);
@@ -167,6 +179,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
         });
       },
       onLatencyChange: setLatency,
+      onDiagnosticsChange: setDiagnostics,
       onError: setPairError,
     });
     peerRef.current = peer;
@@ -303,13 +316,27 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
     [triggerStringVisual],
   );
 
+  const getLogicalY = useCallback((clientX: number, clientY: number): number => {
+    if (!cssRotatedRef.current) return clientY;
+    const zoneRect = strumZoneRef.current?.getBoundingClientRect();
+    if (!zoneRect) return clientY;
+    return zoneRect.right - clientX;
+  }, []);
+
   const getStringCenters = useCallback((): number[] => {
     const centers: number[] = [];
+    const rotated = cssRotatedRef.current;
+    const zoneRect = rotated ? strumZoneRef.current?.getBoundingClientRect() : null;
+
     for (let i = 0; i < STRING_COUNT; i++) {
       const el = laneRefs.current[i];
       if (el) {
         const rect = el.getBoundingClientRect();
-        centers.push(rect.top + rect.height / 2);
+        if (rotated && zoneRect) {
+          centers.push(zoneRect.right - (rect.left + rect.width / 2));
+        } else {
+          centers.push(rect.top + rect.height / 2);
+        }
       } else {
         centers.push(0);
       }
@@ -324,12 +351,19 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
       e.currentTarget.setPointerCapture(e.pointerId);
 
       const now = performance.now();
-      const y = e.clientY;
+      const rotated = cssRotatedRef.current;
+      const zoneRect = rotated ? strumZoneRef.current?.getBoundingClientRect() : null;
+      const y = getLogicalY(e.clientX, e.clientY);
       const lastPluckTime = Array.from({ length: STRING_COUNT }, () => 0);
 
       const laneIdx = laneRefs.current.findIndex((el) => {
         if (!el) return false;
         const rect = el.getBoundingClientRect();
+        if (rotated && zoneRect) {
+          const top = zoneRect.right - rect.right;
+          const bottom = zoneRect.right - rect.left;
+          return y >= top && y <= bottom;
+        }
         return y >= rect.top && y <= rect.bottom;
       });
 
@@ -344,7 +378,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
         lastPluckTime,
       });
     },
-    [pluckStringAt],
+    [getLogicalY, pluckStringAt],
   );
 
   const handleZonePointerMove = useCallback(
@@ -354,7 +388,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
       e.preventDefault();
 
       const now = performance.now();
-      const currY = e.clientY;
+      const currY = getLogicalY(e.clientX, e.clientY);
       const dy = currY - track.prevY;
       const dt = Math.max(now - track.prevTime, 1);
 
@@ -391,7 +425,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
       track.prevY = currY;
       track.prevTime = now;
     },
-    [getStringCenters, pluckStringAt],
+    [getLogicalY, getStringCenters, pluckStringAt],
   );
 
   const handleZonePointerEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -533,6 +567,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
 
         {/* Interactive 6-string strum area */}
         <div
+          ref={strumZoneRef}
           className={`body-strum-zone ${effectiveMuted ? 'is-muted' : ''}`}
           onPointerDown={handleZonePointerDown}
           onPointerMove={handleZonePointerMove}
@@ -625,6 +660,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
               role="body"
               status={connStatus}
               latency={latency}
+              diagnostics={diagnostics}
               error={pairError}
               offerCode={offerCode}
               answerCode={null}

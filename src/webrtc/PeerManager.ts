@@ -4,6 +4,7 @@ import type {
   DataChannelMessage,
   GuitarStatePacket,
   LatencyStats,
+  PeerDiagnostics,
   Role,
 } from '../types/guitar';
 import { decodeSignal, encodeSignal } from './sdpCodec';
@@ -15,20 +16,43 @@ export interface PeerCallbacks {
   onStatePacket: (packet: GuitarStatePacket) => void;
   onLatencyChange: (stats: LatencyStats) => void;
   onPeerIdentified?: (pairId: string) => void;
+  onDiagnosticsChange?: (diag: PeerDiagnostics) => void;
   onError: (message: string) => void;
 }
 
-const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
 const PING_INTERVAL_MS = 1000;
-const FIRST_CANDIDATE_WAIT_MS = 1200;
-const MAX_GATHER_WAIT_MS = 2000;
+const FIRST_CANDIDATE_WAIT_MS = 1800;
+const MAX_GATHER_WAIT_MS = 3000;
 
-function waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
+interface CandidateCounts {
+  host: number;
+  srflx: number;
+  relay: number;
+}
+
+function summarizeCandidates(counts: CandidateCounts): string {
+  const parts: string[] = [];
+  if (counts.host > 0) parts.push(`${counts.host} host`);
+  if (counts.srflx > 0) parts.push(`${counts.srflx} srflx`);
+  if (counts.relay > 0) parts.push(`${counts.relay} relay`);
+  return parts.length > 0 ? parts.join(', ') : 'none yet';
+}
+
+function waitForIceGathering(
+  pc: RTCPeerConnection,
+  onUpdate: (counts: CandidateCounts) => void,
+): Promise<CandidateCounts> {
+  const counts: CandidateCounts = { host: 0, srflx: 0, relay: 0 };
+
   if (pc.iceGatheringState === 'complete') {
-    return Promise.resolve();
+    return Promise.resolve(counts);
   }
 
-  return new Promise<void>((resolve) => {
+  return new Promise<CandidateCounts>((resolve) => {
     let settled = false;
     let firstCandidateTimer: number | null = null;
     let maxTimer: number | null = null;
@@ -44,7 +68,7 @@ function waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
       if (maxTimer !== null) {
         window.clearTimeout(maxTimer);
       }
-      resolve();
+      resolve(counts);
     };
 
     const onStateChange = () => {
@@ -58,6 +82,13 @@ function waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
         cleanup();
         return;
       }
+
+      const type = event.candidate.type;
+      if (type === 'host') counts.host += 1;
+      else if (type === 'srflx') counts.srflx += 1;
+      else if (type === 'relay') counts.relay += 1;
+      onUpdate({ ...counts });
+
       if (firstCandidateTimer === null) {
         firstCandidateTimer = window.setTimeout(cleanup, FIRST_CANDIDATE_WAIT_MS);
       }
@@ -76,6 +107,10 @@ export class PeerManager {
   private pingTimer: number | null = null;
   private nextPingId = 1;
   private status: ConnectionStatus = 'idle';
+  private diagnostics: PeerDiagnostics = {
+    iceState: 'new',
+    candidateSummary: 'none yet',
+  };
 
   constructor(callbacks: PeerCallbacks) {
     this.callbacks = callbacks;
@@ -87,6 +122,7 @@ export class PeerManager {
 
   public async createOffer(): Promise<string> {
     this.teardown();
+    this.setDiagnostics({ iceState: 'gathering', candidateSummary: 'none yet' });
     this.setStatus('creating-offer');
 
     try {
@@ -99,7 +135,17 @@ export class PeerManager {
 
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      await waitForIceGathering(pc);
+      const counts = await waitForIceGathering(pc, (c) => {
+        this.setDiagnostics({
+          iceState: pc.iceConnectionState,
+          candidateSummary: summarizeCandidates(c),
+        });
+      });
+
+      this.setDiagnostics({
+        iceState: pc.iceConnectionState,
+        candidateSummary: summarizeCandidates(counts),
+      });
 
       if (!pc.localDescription) {
         throw new Error('Could not generate local WebRTC offer.');
@@ -130,6 +176,10 @@ export class PeerManager {
       }
       this.setStatus('awaiting-connect');
       await pc.setRemoteDescription(answer);
+      this.setDiagnostics({
+        ...this.diagnostics,
+        iceState: pc.iceConnectionState,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to apply answer code.';
       this.callbacks.onError(message);
@@ -140,6 +190,7 @@ export class PeerManager {
 
   public async acceptOfferAndCreateAnswer(encodedOffer: string): Promise<string> {
     this.teardown();
+    this.setDiagnostics({ iceState: 'gathering', candidateSummary: 'none yet' });
     this.setStatus('creating-answer');
 
     try {
@@ -156,7 +207,17 @@ export class PeerManager {
       await pc.setRemoteDescription(offer);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      await waitForIceGathering(pc);
+      const counts = await waitForIceGathering(pc, (c) => {
+        this.setDiagnostics({
+          iceState: pc.iceConnectionState,
+          candidateSummary: summarizeCandidates(c),
+        });
+      });
+
+      this.setDiagnostics({
+        iceState: pc.iceConnectionState,
+        candidateSummary: summarizeCandidates(counts),
+      });
 
       if (!pc.localDescription) {
         throw new Error('Could not generate local WebRTC answer.');
@@ -188,6 +249,7 @@ export class PeerManager {
   public disconnect(): void {
     this.teardown();
     this.callbacks.onLatencyChange({ rttMs: null, oneWayMs: null, lastPongAt: null });
+    this.setDiagnostics({ iceState: 'new', candidateSummary: 'none yet' });
     this.setStatus('idle');
   }
 
@@ -197,6 +259,21 @@ export class PeerManager {
 
   private createPeerConnection(): RTCPeerConnection {
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+
+    pc.oniceconnectionstatechange = () => {
+      this.setDiagnostics({
+        ...this.diagnostics,
+        iceState: pc.iceConnectionState,
+      });
+
+      if (pc.iceConnectionState === 'failed') {
+        this.stopPingLoop();
+        this.callbacks.onLatencyChange({ rttMs: null, oneWayMs: null, lastPongAt: null });
+        this.reportError(
+          'ICE connection failed. Disable any VPN, avoid Wi-Fi client isolation, or connect both phones to a Hotspot.',
+        );
+      }
+    };
 
     pc.onconnectionstatechange = () => {
       switch (pc.connectionState) {
@@ -216,7 +293,9 @@ export class PeerManager {
         case 'failed':
           this.stopPingLoop();
           this.callbacks.onLatencyChange({ rttMs: null, oneWayMs: null, lastPongAt: null });
-          this.reportError('WebRTC connection failed. Ensure both phones share Wi-Fi or Hotspot.');
+          this.reportError(
+            'WebRTC connection failed. Disable any VPN or connect both phones to the same Hotspot.',
+          );
           break;
         default:
           break;
@@ -331,6 +410,11 @@ export class PeerManager {
     }
   }
 
+  private setDiagnostics(diag: PeerDiagnostics): void {
+    this.diagnostics = diag;
+    this.callbacks.onDiagnosticsChange?.(diag);
+  }
+
   private setStatus(status: ConnectionStatus): void {
     if (this.status === status) return;
     this.status = status;
@@ -360,6 +444,7 @@ export class PeerManager {
 
     if (this.pc) {
       try {
+        this.pc.oniceconnectionstatechange = null;
         this.pc.onconnectionstatechange = null;
         this.pc.ondatachannel = null;
         this.pc.close();

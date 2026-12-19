@@ -2241,5 +2241,105 @@ button {
   color: #ffffff;
 }
 
+/* =====================================================================
+   MANUAL ROTATE / FORCED LANDSCAPE SHELL & PAIRING DIAGNOSTICS
+   ===================================================================== */
+.app-shell {
+  width: 100%;
+  height: 100dvh;
+}
+
+.app-shell.is-css-rotated {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 100dvh;
+  height: 100dvw;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.app-shell.is-css-rotated .role-screen,
+.app-shell.is-css-rotated .body-real-screen,
+.app-shell.is-css-rotated .neck-real-screen {
+  height: 100%;
+  min-height: 100%;
+}
+
+.app-shell.is-css-rotated .role-screen {
+  max-width: 760px;
+  justify-content: center;
+  gap: 0.9rem;
+  padding: 0.85rem 1.25rem;
+}
+
+.app-shell.is-css-rotated .role-prompt {
+  margin: 0.25rem 0;
+}
+
+.app-shell.is-css-rotated .role-cards {
+  grid-template-columns: 1fr 1fr;
+}
+
+.brand-header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.brand-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.rotate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rotate-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.diag-line {
+  padding: 0.45rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: center;
+}
+
+.diag-line strong {
+  color: var(--text);
+}
+
+.pairing-tip {
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+
 
 

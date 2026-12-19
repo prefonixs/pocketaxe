@@ -12,6 +12,7 @@ import type {
   FretArray,
   LatencyStats,
   NeckCalibration,
+  PeerDiagnostics,
   SavedPairProfile,
 } from '../types/guitar';
 import { PeerManager } from '../webrtc/PeerManager';
@@ -20,6 +21,7 @@ import { PairingPanel } from './PairingPanel';
 
 interface NeckScreenProps {
   onBack: () => void;
+  cssRotated?: boolean;
 }
 
 interface ActiveFinger {
@@ -75,13 +77,18 @@ function arraysEqual(a: FretArray, b: FretArray): boolean {
   return true;
 }
 
-export function NeckScreen({ onBack }: NeckScreenProps) {
+export function NeckScreen({ onBack, cssRotated = false }: NeckScreenProps) {
   const peerRef = useRef<PeerManager | null>(null);
   const localDeviceIdRef = useRef<string>(getOrCreateDeviceId());
   const fretboardRef = useRef<HTMLDivElement | null>(null);
   const fingersRef = useRef<Map<number, ActiveFinger>>(new Map());
   const lastSentFretsRef = useRef<FretArray>([0, 0, 0, 0, 0, 0]);
   const lastBendSentRef = useRef<{ value: number; ts: number }>({ value: 0, ts: 0 });
+  const cssRotatedRef = useRef<boolean>(cssRotated);
+
+  useEffect(() => {
+    cssRotatedRef.current = cssRotated;
+  }, [cssRotated]);
 
   const [pairModalOpen, setPairModalOpen] = useState(false);
   const [connStatus, setConnStatus] = useState<ConnectionStatus>('idle');
@@ -89,6 +96,10 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
     rttMs: null,
     oneWayMs: null,
     lastPongAt: null,
+  });
+  const [diagnostics, setDiagnostics] = useState<PeerDiagnostics>({
+    iceState: 'new',
+    candidateSummary: 'none yet',
   });
   const [pairError, setPairError] = useState<string | null>(null);
   const [answerCode, setAnswerCode] = useState<string | null>(null);
@@ -211,6 +222,7 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
         // Neck is sender
       },
       onLatencyChange: setLatency,
+      onDiagnosticsChange: setDiagnostics,
       onError: setPairError,
     });
     peerRef.current = peer;
@@ -289,12 +301,20 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
       const rect = board.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
 
-      const yNorm = clamp((clientY - rect.top) / rect.height, 0, 0.9999);
+      const xRaw = cssRotatedRef.current
+        ? (clientY - rect.top) / rect.height
+        : (clientX - rect.left) / rect.width;
+      const yNorm = clamp(
+        cssRotatedRef.current
+          ? (rect.right - clientX) / rect.width
+          : (clientY - rect.top) / rect.height,
+        0,
+        0.9999,
+      );
       const stringIndex = Math.floor(yNorm * STRINGS.length);
 
       const { minTouchNorm, maxTouchNorm } = calibrationRef.current;
       const span = Math.max(0.35, maxTouchNorm - minTouchNorm);
-      const xRaw = (clientX - rect.left) / rect.width;
       const xNorm = clamp((xRaw - minTouchNorm) / span, 0, 0.9999);
       const col = Math.floor(xNorm * VISIBLE_FRETS);
       const fret = baseFretRef.current + col;
@@ -681,6 +701,7 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
               role="neck"
               status={connStatus}
               latency={latency}
+              diagnostics={diagnostics}
               error={pairError}
               offerCode={null}
               answerCode={answerCode}

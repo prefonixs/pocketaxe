@@ -83,6 +83,11 @@ export interface LatencyStats {
   lastPongAt: number | null;
 }
 
+export interface PeerDiagnostics {
+  iceState: string;
+  candidateSummary: string;
+}
+
 export type DataChannelMessage =
   | { kind: 'hello'; deviceId: string; role: Role }
   | { kind: 'state'; payload: GuitarStatePacket }

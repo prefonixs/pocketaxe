@@ -2,17 +2,35 @@ import type { Role } from '../types/guitar';
 
 interface RoleSelectorProps {
   onSelectRole: (role: Role) => void;
+  landscapeActive: boolean;
+  onToggleLandscape: () => void;
 }
 
-export function RoleSelector({ onSelectRole }: RoleSelectorProps) {
+export function RoleSelector({
+  onSelectRole,
+  landscapeActive,
+  onToggleLandscape,
+}: RoleSelectorProps) {
   return (
     <main className="role-screen">
       <header className="brand-header">
-        <img src="/icon.svg" alt="PocketAxe logo" className="brand-logo" />
-        <div>
-          <h1 className="brand-title">PocketAxe</h1>
-          <p className="brand-subtitle">Landscape dual-phone guitar PWA</p>
+        <div className="brand-identity">
+          <img src="/icon.svg" alt="PocketAxe logo" className="brand-logo" />
+          <div>
+            <h1 className="brand-title">PocketAxe</h1>
+            <p className="brand-subtitle">Landscape dual-phone guitar PWA</p>
+          </div>
         </div>
+
+        <button
+          type="button"
+          className={`rotate-btn ${landscapeActive ? 'is-active' : ''}`}
+          onClick={onToggleLandscape}
+          aria-pressed={landscapeActive}
+        >
+          <span aria-hidden="true">↻</span>{' '}
+          {landscapeActive ? 'Landscape ON' : 'Rotate Landscape'}
+        </button>
       </header>
 
       <section className="role-prompt">
@@ -37,7 +55,7 @@ export function RoleSelector({ onSelectRole }: RoleSelectorProps) {
             </span>
             <span className="role-name">Body</span>
             <span className="role-desc">
-              6-string strum pad, left-rail palm mute, Web Audio synth &amp; QR pairing host.
+              Acoustic &amp; Electric guitar body with right-side bridge palm mute &amp; QR host.
             </span>
           </button>
 
@@ -46,7 +64,7 @@ export function RoleSelector({ onSelectRole }: RoleSelectorProps) {
             className="role-card role-card--secondary"
             onClick={() => onSelectRole('neck')}
           >
-            <span className="role-badge">Calibrated</span>
+            <span className="role-badge">Multi-Touch</span>
             <span className="role-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
                 <rect x="3" y="7" width="18" height="10" rx="2" />
@@ -55,14 +73,14 @@ export function RoleSelector({ onSelectRole }: RoleSelectorProps) {
             </span>
             <span className="role-name">Neck</span>
             <span className="role-desc">
-              Easy Chords, calibrated Free Frets, tilt pitch bend &amp; haptic ticks.
+              Sliding 6-fret rosewood neck, chord guide, motion shift &amp; haptic ticks.
             </span>
           </button>
         </div>
       </section>
 
       <footer className="role-footer">
-        <span>Phase 3 &mdash; Landscape Neck, Calibration &amp; Haptics</span>
+        <span>PocketAxe &mdash; Realistic Dual-Phone Guitar PWA</span>
       </footer>
     </main>
   );

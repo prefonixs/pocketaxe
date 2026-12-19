@@ -1,5 +1,10 @@
-import { useState } from 'react';
-import type { ConnectionStatus, LatencyStats, Role } from '../types/guitar';
+import { useEffect, useState } from 'react';
+import type {
+  ConnectionStatus,
+  LatencyStats,
+  PeerDiagnostics,
+  Role,
+} from '../types/guitar';
 import { QrDisplay } from './QrDisplay';
 import { QrScanner } from './QrScanner';
 
@@ -7,6 +12,7 @@ interface PairingPanelProps {
   role: Role;
   status: ConnectionStatus;
   latency: LatencyStats;
+  diagnostics?: PeerDiagnostics;
   error: string | null;
   offerCode: string | null;
   answerCode: string | null;
@@ -17,7 +23,7 @@ interface PairingPanelProps {
   onClose?: () => void;
 }
 
-function getStatusLabel(status: ConnectionStatus): string {
+function getStatusLabel(role: Role, status: ConnectionStatus): string {
   switch (status) {
     case 'idle':
       return 'Not paired';
@@ -28,7 +34,9 @@ function getStatusLabel(status: ConnectionStatus): string {
     case 'creating-answer':
       return 'Generating answer QR...';
     case 'awaiting-connect':
-      return 'Connecting WebRTC...';
+      return role === 'neck'
+        ? 'Ready — Scan this QR on Body phone'
+        : 'Connecting WebRTC...';
     case 'connected':
       return 'Connected';
     case 'disconnected':
@@ -42,6 +50,7 @@ export function PairingPanel({
   role,
   status,
   latency,
+  diagnostics,
   error,
   offerCode,
   answerCode,
@@ -54,6 +63,18 @@ export function PairingPanel({
   const [scanning, setScanning] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualCode, setManualCode] = useState('');
+  const [showSlowTip, setShowSlowTip] = useState(false);
+
+  useEffect(() => {
+    if (role === 'body' && status === 'awaiting-connect') {
+      setShowSlowTip(false);
+      const timer = window.setTimeout(() => {
+        setShowSlowTip(true);
+      }, 5000);
+      return () => window.clearTimeout(timer);
+    }
+    setShowSlowTip(false);
+  }, [role, status]);
 
   const handleScanned = (value: string) => {
     setScanning(false);
@@ -97,7 +118,7 @@ export function PairingPanel({
               status === 'error' ? 'is-error' : ''
             }`}
           >
-            {getStatusLabel(status)}
+            {getStatusLabel(role, status)}
           </span>
         </div>
         {onClose && (
@@ -247,14 +268,25 @@ export function PairingPanel({
                 <h3>Show Answer QR to Body phone</h3>
                 <QrDisplay
                   value={answerCode}
-                  label="Scan this from the Body phone to finish pairing"
+                  label="Now tap 'Scan Neck Answer QR' on the Body phone"
                 />
-                <p className="muted-text">
-                  Waiting for the Body phone to complete the WebRTC connection...
-                </p>
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {status !== 'idle' && status !== 'connected' && diagnostics && (
+        <div className="diag-line">
+          ICE: <strong>{diagnostics.iceState}</strong> · Candidates:{' '}
+          <strong>{diagnostics.candidateSummary}</strong>
+        </div>
+      )}
+
+      {showSlowTip && (
+        <div className="pairing-tip">
+          <strong>Still connecting?</strong> Turn off any VPN (e.g. Opera VPN), ensure both phones
+          are on the same Wi-Fi without client isolation, or connect both to a Phone Hotspot.
         </div>
       )}
 
