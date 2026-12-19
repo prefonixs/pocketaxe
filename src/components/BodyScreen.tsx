@@ -16,6 +16,7 @@ import {
 import type {
   ChordId,
   ConnectionStatus,
+  FretArray,
   LatencyStats,
   TonePreset,
 } from '../types/guitar';
@@ -30,13 +31,6 @@ interface PointerTrack {
   prevY: number;
   prevTime: number;
   lastPluckTime: number[];
-}
-
-interface StrumReadout {
-  direction: 'down' | 'up' | 'tap';
-  velocity: number;
-  stringName: string;
-  ts: number;
 }
 
 const STRING_COUNT = STRINGS.length;
@@ -56,7 +50,6 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
   const peerRef = useRef<PeerManager | null>(null);
   const localDeviceIdRef = useRef<string>(getOrCreateDeviceId());
   const laneRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const stringZoneRef = useRef<HTMLDivElement | null>(null);
   const pointersRef = useRef<Map<number, PointerTrack>>(new Map());
   const vibeTimersRef = useRef<number[]>([]);
   const mutePointerIdRef = useRef<number | null>(null);
@@ -65,14 +58,14 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
   const [audioError, setAudioError] = useState<string | null>(null);
   const [preset, setPreset] = useState<TonePreset>('acoustic');
   const [chordId, setChordId] = useState<ChordId>('Em');
-  const [remoteFret, setRemoteFret] = useState<number | null>(null);
+  const [soloDrawerOpen, setSoloDrawerOpen] = useState(false);
+  const [remoteFrets, setRemoteFrets] = useState<FretArray | null>(null);
   const [remoteBend, setRemoteBend] = useState<number>(0);
   const [palmMuted, setPalmMuted] = useState(false);
   const [remoteMuted, setRemoteMuted] = useState(false);
   const [vibrating, setVibrating] = useState<boolean[]>(() =>
     Array.from({ length: STRING_COUNT }, () => false),
   );
-  const [lastStrum, setLastStrum] = useState<StrumReadout | null>(null);
 
   // WebRTC pairing state
   const [pairModalOpen, setPairModalOpen] = useState(false);
@@ -88,9 +81,8 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
 
   const effectiveMuted = palmMuted || remoteMuted;
 
-  // Refs mirror frequently read state so pointer handlers never see stale values
   const chordIdRef = useRef<ChordId>(chordId);
-  const remoteFretRef = useRef<number | null>(remoteFret);
+  const remoteFretsRef = useRef<FretArray | null>(remoteFrets);
   const effectiveMutedRef = useRef<boolean>(effectiveMuted);
   const audioUnlockedRef = useRef<boolean>(audioUnlocked);
   const presetRef = useRef<TonePreset>(preset);
@@ -100,8 +92,8 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
   }, [chordId]);
 
   useEffect(() => {
-    remoteFretRef.current = remoteFret;
-  }, [remoteFret]);
+    remoteFretsRef.current = remoteFrets;
+  }, [remoteFrets]);
 
   useEffect(() => {
     effectiveMutedRef.current = effectiveMuted;
@@ -126,7 +118,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
         setConnStatus(status);
         if (status === 'disconnected' || status === 'idle') {
           setRemoteMuted(false);
-          setRemoteFret(null);
+          setRemoteFrets(null);
           setRemoteBend(0);
           synthRef.current?.setBend(0);
           setActivePairId(null);
@@ -149,11 +141,18 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
         }
       },
       onStatePacket: (packet) => {
-        if (packet.chord && packet.chord in CHORD_MAP) {
-          setRemoteFret(null);
+        if (Array.isArray(packet.frets) && packet.frets.length === 6) {
+          const next = packet.frets as FretArray;
+          remoteFretsRef.current = next;
+          setRemoteFrets(next);
+        } else if (packet.chord && packet.chord in CHORD_MAP) {
+          remoteFretsRef.current = null;
+          setRemoteFrets(null);
           setChordId(packet.chord);
         } else {
-          setRemoteFret(Math.max(0, Math.round(packet.fret)));
+          const barre = getFretsForFreeFret(Math.max(0, Math.round(packet.fret)));
+          remoteFretsRef.current = barre;
+          setRemoteFrets(barre);
         }
 
         const nextBend = Number.isFinite(packet.bend) ? packet.bend : 0;
@@ -221,8 +220,8 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
   );
 
   const handleSelectSoloChord = useCallback((nextChord: ChordId) => {
-    setRemoteFret(null);
-    remoteFretRef.current = null;
+    setRemoteFrets(null);
+    remoteFretsRef.current = null;
     setChordId(nextChord);
   }, []);
 
@@ -235,7 +234,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
       const code = await peer.createOffer();
       setOfferCode(code);
     } catch {
-      // Error surfaced via PeerManager callback
+      // Surfaced via callback
     }
   }, []);
 
@@ -246,7 +245,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
     try {
       await peer.acceptAnswer(code);
     } catch {
-      // Error surfaced via PeerManager callback
+      // Surfaced via callback
     }
   }, []);
 
@@ -255,7 +254,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
     setOfferCode(null);
     setPairError(null);
     setRemoteMuted(false);
-    setRemoteFret(null);
+    setRemoteFrets(null);
     setRemoteBend(0);
     synthRef.current?.setBend(0);
     setActivePairId(null);
@@ -285,15 +284,12 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
   }, []);
 
   const pluckStringAt = useCallback(
-    (stringIndex: number, velocity: number, direction: 'down' | 'up' | 'tap') => {
+    (stringIndex: number, velocity: number) => {
       if (!audioUnlockedRef.current) return;
       const synth = synthRef.current;
       if (!synth) return;
 
-      const frets =
-        remoteFretRef.current !== null
-          ? getFretsForFreeFret(remoteFretRef.current)
-          : CHORD_MAP[chordIdRef.current].frets;
+      const frets = remoteFretsRef.current ?? CHORD_MAP[chordIdRef.current].frets;
       const fret = frets[stringIndex];
       if (fret === null) {
         return;
@@ -303,13 +299,6 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
       const muted = effectiveMutedRef.current;
       synth.pluckString(stringIndex, freq, velocity, muted);
       triggerStringVisual(stringIndex, muted);
-
-      setLastStrum({
-        direction,
-        velocity,
-        stringName: STRINGS[stringIndex].name,
-        ts: performance.now(),
-      });
     },
     [triggerStringVisual],
   );
@@ -346,7 +335,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
 
       if (laneIdx !== -1) {
         lastPluckTime[laneIdx] = now;
-        pluckStringAt(laneIdx, 0.65, 'tap');
+        pluckStringAt(laneIdx, 0.65);
       }
 
       pointersRef.current.set(e.pointerId, {
@@ -383,7 +372,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
           if (track.prevY < c && currY >= c) {
             if (now - track.lastPluckTime[i] >= RETRIGGER_COOLDOWN_MS) {
               track.lastPluckTime[i] = now;
-              pluckStringAt(i, velocity, 'down');
+              pluckStringAt(i, velocity);
             }
           }
         }
@@ -393,7 +382,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
           if (track.prevY > c && currY <= c) {
             if (now - track.lastPluckTime[i] >= RETRIGGER_COOLDOWN_MS) {
               track.lastPluckTime[i] = now;
-              pluckStringAt(i, velocity, 'up');
+              pluckStringAt(i, velocity);
             }
           }
         }
@@ -432,22 +421,21 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
     }
   }, []);
 
-  const activeFrets =
-    remoteFret !== null ? getFretsForFreeFret(remoteFret) : CHORD_MAP[chordId].frets;
-  const velocityPercent = lastStrum ? Math.round(lastStrum.velocity * 100) : 0;
+  const activeFrets = remoteFrets ?? CHORD_MAP[chordId].frets;
   const isConnected = connStatus === 'connected';
 
   return (
-    <main className="body-screen">
-      <header className="top-bar">
-        <button type="button" className="icon-btn" onClick={onBack} aria-label="Back to roles">
-          &larr; Roles
+    <main className={`body-real-screen ${preset === 'electric' ? 'is-electric' : 'is-acoustic'}`}>
+      {/* Ultra-slim floating top bezel */}
+      <header className="guitar-hud-bar">
+        <button type="button" className="hud-btn" onClick={onBack} aria-label="Back to roles">
+          &larr;
         </button>
 
-        <div className="preset-toggle" role="group" aria-label="Tone preset">
+        <div className="hud-preset-group" role="group" aria-label="Guitar type">
           <button
             type="button"
-            className={`preset-btn ${preset === 'acoustic' ? 'is-active' : ''}`}
+            className={`hud-btn ${preset === 'acoustic' ? 'is-on' : ''}`}
             onClick={() => handlePresetChange('acoustic')}
             aria-pressed={preset === 'acoustic'}
           >
@@ -455,7 +443,7 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
           </button>
           <button
             type="button"
-            className={`preset-btn ${preset === 'electric' ? 'is-active' : ''}`}
+            className={`hud-btn ${preset === 'electric' ? 'is-on' : ''}`}
             onClick={() => handlePresetChange('electric')}
             aria-pressed={preset === 'electric'}
           >
@@ -465,92 +453,87 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
 
         <button
           type="button"
+          className={`hud-btn ${soloDrawerOpen ? 'is-on' : ''}`}
+          onClick={() => setSoloDrawerOpen((o) => !o)}
+        >
+          {remoteFrets ? 'Neck Live' : `Chord: ${chordId}`}
+        </button>
+
+        {remoteBend >= 0.05 && (
+          <span className="bend-pill">+{remoteBend.toFixed(1)}st</span>
+        )}
+
+        <button
+          type="button"
           className={`pair-pill-btn ${isConnected ? 'is-connected' : ''}`}
           onClick={() => setPairModalOpen(true)}
         >
           <span className="pair-dot" aria-hidden="true" />
-          {isConnected
-            ? latency.rttMs !== null
-              ? `${latency.rttMs}ms`
-              : 'Live'
-            : 'Pair'}
+          {isConnected ? (latency.rttMs !== null ? `${latency.rttMs}ms` : 'Live') : 'Pair'}
         </button>
       </header>
 
-      <section className="chord-strip" aria-label="Solo chord selector">
-        <div className="chord-strip-head">
-          <span className="chord-strip-label">
-            {remoteFret !== null ? `Neck: Fret ${remoteFret}` : 'Chord'}
-          </span>
-          <div className="sync-badges">
-            {remoteBend >= 0.05 && (
-              <span className="bend-pill">Bend +{remoteBend.toFixed(1)}st</span>
-            )}
-            {isConnected && (
-              <span className="neck-sync-badge">
-                {remoteFret !== null ? `Fret ${remoteFret}` : 'Neck synced'}
-              </span>
-            )}
-          </div>
-        </div>
-        <div className="chord-buttons">
+      {/* Optional compact Solo Chord Strip */}
+      {soloDrawerOpen && (
+        <div className="guide-drawer">
           {CHORDS.map((chord) => (
             <button
               key={chord.id}
               type="button"
-              className={`chord-btn ${
-                remoteFret === null && chordId === chord.id ? 'is-active' : ''
-              }`}
+              className={`guide-chip ${!remoteFrets && chordId === chord.id ? 'is-active' : ''}`}
               onClick={() => handleSelectSoloChord(chord.id)}
-              aria-pressed={remoteFret === null && chordId === chord.id}
             >
               {chord.label}
             </button>
           ))}
         </div>
-      </section>
+      )}
 
-      <div className="strum-status" aria-live="polite">
-        <span className="strum-direction">
-          {lastStrum
-            ? lastStrum.direction === 'down'
-              ? '↓ Downstroke'
-              : lastStrum.direction === 'up'
-                ? '↑ Upstroke'
-                : `• Pluck ${lastStrum.stringName}`
-            : 'Swipe across strings ↓ / ↑'}
-        </span>
-        <div className="velocity-meter" aria-label={`Velocity ${velocityPercent}%`}>
-          <div className="velocity-fill" style={{ width: `${velocityPercent}%` }} />
-        </div>
-        <span className="velocity-label">{lastStrum ? `${velocityPercent}%` : '--'}</span>
-      </div>
+      {/* Full-bleed Photorealistic Guitar Body */}
+      <section className="guitar-body-surface">
+        {/* Decorative body hardware (Soundhole + Rosette + Pickguard OR Twin Humbuckers) */}
+        {preset === 'acoustic' ? (
+          <div className="acoustic-decor" aria-hidden="true">
+            <div className="acoustic-soundhole">
+              <div className="rosette-outer" />
+              <div className="rosette-inner" />
+              <div className="soundhole-cavity" />
+            </div>
+            <div className="acoustic-pickguard" />
+          </div>
+        ) : (
+          <div className="electric-decor" aria-hidden="true">
+            <div className="electric-pickguard" />
+            <div className="humbucker humbucker--neck">
+              <div className="humbucker-coil">
+                {STRINGS.map((s) => (
+                  <span key={`n1-${s.index}`} className="pole-piece" />
+                ))}
+              </div>
+              <div className="humbucker-coil">
+                {STRINGS.map((s) => (
+                  <span key={`n2-${s.index}`} className="pole-piece" />
+                ))}
+              </div>
+            </div>
+            <div className="humbucker humbucker--bridge">
+              <div className="humbucker-coil">
+                {STRINGS.map((s) => (
+                  <span key={`b1-${s.index}`} className="pole-piece" />
+                ))}
+              </div>
+              <div className="humbucker-coil">
+                {STRINGS.map((s) => (
+                  <span key={`b2-${s.index}`} className="pole-piece" />
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
 
-      <div className="body-play-area">
-        <footer className="mute-footer play-mute-rail">
-          <button
-            type="button"
-            className={`palm-mute-btn ${effectiveMuted ? 'is-active' : ''}`}
-            onPointerDown={handleMuteDown}
-            onPointerUp={handleMuteUp}
-            onPointerCancel={handleMuteUp}
-            onContextMenu={(e) => e.preventDefault()}
-            aria-pressed={effectiveMuted}
-          >
-            <span className="palm-mute-dot" aria-hidden="true" />
-            <span>
-              {remoteMuted && !palmMuted
-                ? 'NECK MUTE'
-                : palmMuted
-                  ? 'MUTED'
-                  : 'PALM MUTE'}
-            </span>
-          </button>
-        </footer>
-
-        <section
-          ref={stringZoneRef}
-          className={`string-zone ${effectiveMuted ? 'is-muted' : ''}`}
+        {/* Interactive 6-string strum area */}
+        <div
+          className={`body-strum-zone ${effectiveMuted ? 'is-muted' : ''}`}
           onPointerDown={handleZonePointerDown}
           onPointerMove={handleZonePointerMove}
           onPointerUp={handleZonePointerEnd}
@@ -568,45 +551,67 @@ export function BodyScreen({ onBack }: BodyScreenProps) {
                 ref={(el) => {
                   laneRefs.current[idx] = el;
                 }}
-                className={`string-lane ${isChordMuted ? 'is-chord-muted' : ''} ${
-                  isVibrating ? 'is-vibrating' : ''
-                }`}
+                className={`body-string-lane ${isChordMuted ? 'is-chord-muted' : ''}`}
               >
-                <div className="string-meta">
-                  <span className="string-name">{str.name}</span>
-                  <span className={`fret-badge ${isChordMuted ? 'is-x' : ''}`}>
-                    {isChordMuted ? '×' : fret}
-                  </span>
-                </div>
-
-                <div className="string-track">
-                  <div
-                    className={`string-wire ${isVibrating ? 'vibrate' : ''} ${
-                      preset === 'electric' ? 'is-electric' : ''
-                    }`}
-                    style={{ height: `${str.gaugePx}px` }}
-                  />
-                </div>
+                <span className={`body-fret-tag ${isChordMuted ? 'is-x' : ''}`}>
+                  {isChordMuted ? '×' : fret === 0 ? str.name : fret}
+                </span>
+                <div
+                  className={`real-string-line body-string-wire ${
+                    preset === 'electric'
+                      ? idx < 3
+                        ? 'is-electric-wound'
+                        : 'is-plain'
+                      : idx < 4
+                        ? 'is-bronze'
+                        : 'is-plain'
+                  } ${isVibrating ? 'vibrate' : ''}`}
+                  style={{ height: `${str.gaugePx}px` }}
+                />
               </div>
             );
           })}
+        </div>
 
-          {!audioUnlocked && (
-            <div className="audio-gate">
-              <div className="audio-gate-card">
-                <h2>PocketAxe Body</h2>
-                <p className="muted-text">
-                  Chrome requires a tap before Web Audio can play sound.
-                </p>
-                <button type="button" className="start-audio-btn" onClick={handleStartAudio}>
-                  Tap to Start Audio
-                </button>
-                {audioError && <p className="error-text">{audioError}</p>}
-              </div>
+        {/* Right-side interactive Bridge = Palm Mute rest zone */}
+        <button
+          type="button"
+          className={`guitar-bridge-mute ${effectiveMuted ? 'is-active' : ''}`}
+          onPointerDown={handleMuteDown}
+          onPointerUp={handleMuteUp}
+          onPointerCancel={handleMuteUp}
+          onContextMenu={(e) => e.preventDefault()}
+          aria-pressed={effectiveMuted}
+          aria-label="Hold bridge to palm mute"
+        >
+          <div className="bridge-saddle" aria-hidden="true" />
+          <div className="bridge-pins" aria-hidden="true">
+            {STRINGS.map((s) => (
+              <span key={s.index} className="bridge-pin" />
+            ))}
+          </div>
+          <span className="bridge-mute-label">
+            {effectiveMuted ? 'MUTED' : 'PALM MUTE'}
+          </span>
+        </button>
+
+        {/* Audio Unlock Overlay */}
+        {!audioUnlocked && (
+          <div className="audio-gate">
+            <div className="audio-gate-card">
+              <h2>PocketAxe Body</h2>
+              <p className="muted-text">
+                Tap to wake the Web Audio guitar engine. Rest your palm on the right bridge to
+                palm-mute.
+              </p>
+              <button type="button" className="start-audio-btn" onClick={handleStartAudio}>
+                Tap to Start Audio
+              </button>
+              {audioError && <p className="error-text">{audioError}</p>}
             </div>
-          )}
-        </section>
-      </div>
+          </div>
+        )}
+      </section>
 
       {pairModalOpen && (
         <div

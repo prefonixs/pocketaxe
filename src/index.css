@@ -1530,4 +1530,716 @@ button {
   }
 }
 
+/* =====================================================================
+   REALISTIC GUITAR REDESIGN — Shared Slim Floating HUD
+   ===================================================================== */
+.guitar-hud-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  padding: max(0.28rem, env(safe-area-inset-top)) 0.55rem 0.28rem;
+  background: rgba(11, 13, 18, 0.92);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  z-index: 20;
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.guitar-hud-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.hud-group,
+.hud-preset-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 2px;
+}
+
+.hud-btn {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e5e7eb;
+  border-radius: 7px;
+  padding: 0.26rem 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+.hud-group .hud-btn,
+.hud-preset-group .hud-btn {
+  border: none;
+  background: transparent;
+}
+
+.hud-btn.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0d0f14;
+}
+
+.hud-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.hud-fret-range {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #fef3c7;
+  padding: 0 0.35rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.guide-drawer {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.6rem;
+  background: rgba(15, 18, 24, 0.94);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  overflow-x: auto;
+  scrollbar-width: none;
+  z-index: 19;
+  flex-shrink: 0;
+}
+
+.guide-drawer::-webkit-scrollbar {
+  display: none;
+}
+
+.guide-chip {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e5e7eb;
+  border-radius: 999px;
+  padding: 0.22rem 0.65rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.guide-chip.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.guide-chip--hold.is-active {
+  background: rgba(34, 197, 94, 0.2);
+  border-color: #22c55e;
+  color: #bbf7d0;
+}
+
+/* =====================================================================
+   REALISTIC ROSEWOOD GUITAR NECK (6-fret sliding window, multi-touch)
+   ===================================================================== */
+.neck-real-screen {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #140f0c;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.guitar-neck-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #1b120d;
+}
+
+.neck-binding {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  background: linear-gradient(180deg, #f3e8d2 0%, #dccaa8 100%);
+  color: #4b3828;
+  font-weight: 800;
+  border-color: #8f7754;
+}
+
+.neck-binding--top {
+  height: 22px;
+  border-bottom: 2px solid #59412e;
+}
+
+.neck-binding--bottom {
+  height: 20px;
+  justify-content: center;
+  border-top: 2px solid #59412e;
+}
+
+.binding-fret-num {
+  flex: 1;
+  text-align: center;
+  font-size: 0.7rem;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.binding-hint {
+  font-size: 0.64rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 0.5rem;
+}
+
+.real-fretboard {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+  /* Rich dark rosewood wood grain */
+  background:
+    repeating-linear-gradient(
+      2deg,
+      rgba(0, 0, 0, 0.12) 0px,
+      rgba(0, 0, 0, 0.12) 2px,
+      rgba(90, 56, 36, 0.06) 2px,
+      rgba(90, 56, 36, 0.06) 7px
+    ),
+    radial-gradient(ellipse at 50% 45%, #5c3a26 0%, #3b2417 52%, #24150d 100%);
+  box-shadow:
+    inset 0 10px 24px rgba(0, 0, 0, 0.45),
+    inset 0 -10px 24px rgba(0, 0, 0, 0.45);
+}
+
+.ivory-nut {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  background: linear-gradient(90deg, #d8ceb8 0%, #f8f3e6 45%, #c5b699 100%);
+  border-right: 2px solid #2b1d14;
+  box-shadow: 3px 0 8px rgba(0, 0, 0, 0.55);
+  z-index: 4;
+  pointer-events: none;
+}
+
+.fret-columns {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+}
+
+.real-fret-col {
+  flex: 1;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fret-wire-bar {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  background: linear-gradient(90deg, #64748b 0%, #f1f5f9 45%, #475569 100%);
+  box-shadow: 2px 0 5px rgba(0, 0, 0, 0.55);
+}
+
+.pearl-inlay {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 32%, #ffffff 0%, #e6dfd2 55%, #b8ae9e 100%);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.9),
+    0 1px 4px rgba(0, 0, 0, 0.5);
+  opacity: 0.92;
+}
+
+.pearl-inlay-double {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  height: 76%;
+}
+
+.neck-strings-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.neck-string-row {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.neck-string-label {
+  position: absolute;
+  left: 16px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: rgba(255, 248, 235, 0.72);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  background: rgba(20, 14, 10, 0.55);
+  border-radius: 4px;
+  padding: 0 4px;
+  z-index: 6;
+}
+
+.neck-string-label.is-muted {
+  color: #fca5a5;
+  background: rgba(127, 29, 29, 0.75);
+}
+
+.real-string-line {
+  width: 100%;
+  border-radius: 999px;
+  box-shadow: 0 3px 5px rgba(0, 0, 0, 0.65);
+  transition: filter 0.08s ease;
+}
+
+.real-string-line.is-wound {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.25) 0px,
+      rgba(0, 0, 0, 0.2) 2px,
+      rgba(255, 255, 255, 0.15) 3px
+    ),
+    linear-gradient(180deg, #f3e6cf 0%, #c99d66 48%, #70502a 100%);
+}
+
+.real-string-line.is-bronze {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.24) 0px,
+      rgba(0, 0, 0, 0.22) 2px,
+      rgba(255, 255, 255, 0.18) 3px
+    ),
+    linear-gradient(180deg, #fde68a 0%, #d97706 50%, #78350f 100%);
+}
+
+.real-string-line.is-electric-wound {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.35) 0px,
+      rgba(0, 0, 0, 0.25) 2px,
+      rgba(255, 255, 255, 0.2) 3px
+    ),
+    linear-gradient(180deg, #f8fafc 0%, #94a3b8 52%, #334155 100%);
+}
+
+.real-string-line.is-plain {
+  background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 52%, #475569 100%);
+}
+
+.real-string-line.is-pressed {
+  filter: brightness(1.3) drop-shadow(0 0 6px rgba(245, 158, 11, 0.75));
+}
+
+.neck-markers-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.guide-ring {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  border: 3px dashed rgba(251, 191, 36, 0.92);
+  background: rgba(251, 191, 36, 0.16);
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.55);
+}
+
+.guide-ring.is-matched {
+  border-style: solid;
+  border-color: #22c55e;
+  background: rgba(34, 197, 94, 0.34);
+  box-shadow: 0 0 16px rgba(34, 197, 94, 0.85);
+}
+
+.finger-press-dot {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 30%, #fde68a 0%, #f59e0b 65%, #b45309 100%);
+  color: #140f0c;
+  font-size: 0.78rem;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow:
+    0 0 16px rgba(245, 158, 11, 0.9),
+    0 2px 6px rgba(0, 0, 0, 0.65);
+}
+
+/* =====================================================================
+   PHOTOREALISTIC GUITAR BODY (Acoustic Spruce & Electric Sunburst)
+   ===================================================================== */
+.body-real-screen {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.guitar-body-surface {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Acoustic warm spruce top with walnut binding */
+.body-real-screen.is-acoustic .guitar-body-surface {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(120, 72, 24, 0.08) 0px,
+      rgba(120, 72, 24, 0.08) 2px,
+      transparent 2px,
+      transparent 9px
+    ),
+    radial-gradient(ellipse at 42% 50%, #e7be82 0%, #c8914d 58%, #8b5a2b 92%, #4a2e16 100%);
+  box-shadow:
+    inset 0 12px 26px rgba(58, 32, 12, 0.55),
+    inset 0 -12px 26px rgba(58, 32, 12, 0.55);
+}
+
+/* Electric glossy cherry-amber sunburst finish */
+.body-real-screen.is-electric .guitar-body-surface {
+  background:
+    radial-gradient(
+      ellipse at 46% 50%,
+      #f59e0b 0%,
+      #b45309 28%,
+      #7f1d1d 58%,
+      #1c0a0a 88%,
+      #09090b 100%
+    );
+  box-shadow:
+    inset 0 18px 34px rgba(255, 255, 255, 0.09),
+    inset 0 -16px 32px rgba(0, 0, 0, 0.7);
+}
+
+/* Acoustic soundhole, ornate rosette & tortoiseshell pickguard */
+.acoustic-decor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.acoustic-soundhole {
+  position: absolute;
+  left: 36%;
+  top: 50%;
+  width: min(62vh, 250px);
+  height: min(62vh, 250px);
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rosette-outer {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 10px solid #3f2614;
+  box-shadow:
+    inset 0 0 0 4px #f5e6c8,
+    0 0 0 3px #f5e6c8,
+    0 0 0 6px #3f2614;
+}
+
+.rosette-inner {
+  position: absolute;
+  inset: 14px;
+  border-radius: 999px;
+  border: 3px dotted #d9b882;
+}
+
+.soundhole-cavity {
+  position: absolute;
+  inset: 22px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 42% 38%, #1d120b 0%, #090604 68%, #000000 100%);
+  box-shadow: inset 0 8px 24px rgba(0, 0, 0, 0.95);
+}
+
+.acoustic-pickguard {
+  position: absolute;
+  left: 42%;
+  top: 58%;
+  width: 220px;
+  height: 150px;
+  border-radius: 28% 72% 64% 36% / 22% 48% 52% 78%;
+  background:
+    radial-gradient(circle at 30% 35%, #b45309 0%, #451a03 42%, #1c0c02 80%);
+  opacity: 0.9;
+  border: 2px solid rgba(254, 215, 170, 0.22);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
+}
+
+/* Electric pickguard & twin humbucker pickups */
+.electric-decor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.electric-pickguard {
+  position: absolute;
+  left: 8%;
+  right: 26%;
+  top: 12%;
+  bottom: 8%;
+  border-radius: 36px 56px 96px 40px;
+  background: linear-gradient(155deg, rgba(24, 24, 27, 0.88), rgba(9, 9, 11, 0.94));
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.humbucker {
+  position: absolute;
+  top: 8%;
+  bottom: 8%;
+  width: 58px;
+  border-radius: 10px;
+  padding: 5px;
+  display: flex;
+  gap: 5px;
+  background: linear-gradient(90deg, #94a3b8 0%, #e2e8f0 35%, #64748b 100%);
+  border: 2px solid #cbd5e1;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.55),
+    0 6px 16px rgba(0, 0, 0, 0.55);
+}
+
+.humbucker--neck {
+  left: 24%;
+}
+
+.humbucker--bridge {
+  right: 24%;
+}
+
+.humbucker-coil {
+  flex: 1;
+  border-radius: 5px;
+  background: #141418;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.pole-piece {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 32%, #f8fafc 0%, #94a3b8 55%, #334155 100%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+/* Interactive 6-string strum zone */
+.body-strum-zone {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 5;
+  padding: 0.45rem 0;
+}
+
+.body-strum-zone.is-muted {
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.body-string-lane {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.body-string-lane.is-chord-muted {
+  opacity: 0.45;
+}
+
+.body-fret-tag {
+  position: absolute;
+  left: 8px;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: rgba(13, 15, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fef3c7;
+  font-size: 0.68rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 7;
+  pointer-events: none;
+}
+
+.body-fret-tag.is-x {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.6);
+}
+
+.body-string-wire {
+  transform-origin: center;
+}
+
+.body-string-wire.vibrate {
+  animation: string-vibe 0.26s ease-out;
+  filter: brightness(1.35) drop-shadow(0 0 8px rgba(251, 191, 36, 0.9));
+}
+
+.body-real-screen.is-electric .body-string-wire.vibrate {
+  filter: brightness(1.35) drop-shadow(0 0 9px rgba(56, 189, 248, 0.95));
+}
+
+/* Right-side Interactive Bridge = Palm Mute Rest Zone */
+.guitar-bridge-mute {
+  position: relative;
+  width: 90px;
+  flex-shrink: 0;
+  border: none;
+  border-left: 3px solid rgba(0, 0, 0, 0.45);
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.14) 0px,
+      rgba(0, 0, 0, 0.14) 2px,
+      transparent 2px,
+      transparent 8px
+    ),
+    linear-gradient(180deg, #3f281a 0%, #24150d 55%, #3f281a 100%);
+  box-shadow: -6px 0 18px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 8;
+  padding: 0;
+}
+
+.body-real-screen.is-electric .guitar-bridge-mute {
+  background: linear-gradient(90deg, #64748b 0%, #e2e8f0 32%, #94a3b8 65%, #334155 100%);
+  border-left-color: #1e293b;
+}
+
+.guitar-bridge-mute.is-active {
+  box-shadow:
+    inset 0 0 28px rgba(239, 68, 68, 0.72),
+    -6px 0 20px rgba(239, 68, 68, 0.45);
+}
+
+.bridge-saddle {
+  position: absolute;
+  left: 12px;
+  top: 6%;
+  bottom: 6%;
+  width: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #f8f3e6 0%, #d8ceb8 100%);
+  box-shadow: 2px 0 4px rgba(0, 0, 0, 0.55);
+}
+
+.body-real-screen.is-electric .bridge-saddle {
+  background: linear-gradient(90deg, #f8fafc 0%, #64748b 100%);
+}
+
+.bridge-pins {
+  position: absolute;
+  right: 18px;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  align-items: center;
+  padding: 0.9rem 0;
+  pointer-events: none;
+}
+
+.bridge-pin {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 32%, #fef9c3 0%, #d6cbb5 60%, #78716c 100%);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.7);
+}
+
+.body-real-screen.is-electric .bridge-pin {
+  background: radial-gradient(circle at 35% 32%, #ffffff 0%, #94a3b8 55%, #1e293b 100%);
+}
+
+.bridge-mute-label {
+  position: relative;
+  z-index: 2;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: rgba(255, 248, 235, 0.85);
+  background: rgba(0, 0, 0, 0.55);
+  padding: 0.5rem 0.25rem;
+  border-radius: 6px;
+}
+
+.guitar-bridge-mute.is-active .bridge-mute-label {
+  background: rgba(185, 28, 28, 0.92);
+  color: #ffffff;
+}
+
+
 

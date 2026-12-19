@@ -13,6 +13,10 @@ function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+export function shortestSignedAngle(fromDeg: number, toDeg: number): number {
+  return ((toDeg - fromDeg + 540) % 360) - 180;
+}
+
 export function CalibrationWizard({
   initial,
   onComplete,
@@ -20,17 +24,19 @@ export function CalibrationWizard({
 }: CalibrationWizardProps) {
   const [step, setStep] = useState<WizardStep>(1);
   const [draft, setDraft] = useState<NeckCalibration>({ ...initial });
+  const [liveAlpha, setLiveAlpha] = useState<number>(0);
   const [liveBeta, setLiveBeta] = useState<number>(0);
   const [liveGamma, setLiveGamma] = useState<number>(0);
   const [hasSensor, setHasSensor] = useState<boolean>(false);
 
   useEffect(() => {
     const onOrientation = (e: DeviceOrientationEvent) => {
-      if (e.beta !== null && e.gamma !== null) {
+      if (e.alpha !== null || e.beta !== null || e.gamma !== null) {
         setHasSensor(true);
-        setLiveBeta(e.beta);
-        setLiveGamma(e.gamma);
       }
+      if (e.alpha !== null) setLiveAlpha(e.alpha);
+      if (e.beta !== null) setLiveBeta(e.beta);
+      if (e.gamma !== null) setLiveGamma(e.gamma);
     };
 
     window.addEventListener('deviceorientation', onOrientation);
@@ -39,26 +45,40 @@ export function CalibrationWizard({
     };
   }, []);
 
-  const liveDeltaDeg = Math.hypot(
+  const yawDeltaDeg = shortestSignedAngle(draft.leftAlpha, liveAlpha);
+  const liveTiltDeltaDeg = Math.hypot(
     liveBeta - draft.neutralBeta,
     liveGamma - draft.neutralGamma,
   );
 
-  const handleCaptureNeutral = () => {
+  const handleCaptureLeft = () => {
     setDraft((prev) => ({
       ...prev,
+      leftAlpha: Math.round(liveAlpha * 10) / 10,
       neutralBeta: Math.round(liveBeta * 10) / 10,
       neutralGamma: Math.round(liveGamma * 10) / 10,
     }));
     setStep(2);
   };
 
-  const handleBarTouch = (e: React.PointerEvent<HTMLDivElement>, target: 'min' | 'max') => {
+  const handleCaptureRight = (useDefaultArc: boolean) => {
+    const rightAlpha = useDefaultArc
+      ? (draft.leftAlpha - 45 + 360) % 360
+      : Math.abs(yawDeltaDeg) < 8
+        ? (draft.leftAlpha - 45 + 360) % 360
+        : Math.round(liveAlpha * 10) / 10;
+    setDraft((prev) => ({ ...prev, rightAlpha }));
+    setStep(3);
+  };
+
+  const handleBarTouch = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const rect = e.currentTarget.getBoundingClientRect();
     const norm = clamp((e.clientX - rect.left) / Math.max(rect.width, 1), 0, 1);
     setDraft((prev) => {
-      if (target === 'min') {
+      const distMin = Math.abs(norm - prev.minTouchNorm);
+      const distMax = Math.abs(norm - prev.maxTouchNorm);
+      if (distMin <= distMax) {
         return { ...prev, minTouchNorm: Math.round(norm * 1000) / 1000 };
       }
       return { ...prev, maxTouchNorm: Math.round(norm * 1000) / 1000 };
@@ -68,9 +88,9 @@ export function CalibrationWizard({
   const finalizeCalibration = (tiltDeg: number, tiltEnabled: boolean) => {
     let minNorm = Math.min(draft.minTouchNorm, draft.maxTouchNorm);
     let maxNorm = Math.max(draft.minTouchNorm, draft.maxTouchNorm);
-    if (maxNorm - minNorm < 0.2) {
-      minNorm = 0.05;
-      maxNorm = 0.95;
+    if (maxNorm - minNorm < 0.35) {
+      minNorm = 0.02;
+      maxNorm = 0.98;
     }
 
     onComplete({
@@ -79,6 +99,7 @@ export function CalibrationWizard({
       maxTouchNorm: maxNorm,
       maxTiltBendDeg: clamp(Math.round(tiltDeg), 10, 60),
       tiltEnabled,
+      fretCount: 15,
     });
   };
 
@@ -108,60 +129,73 @@ export function CalibrationWizard({
 
         {step === 1 && (
           <div className="wizard-body">
-            <h3>1. Neutral Rest</h3>
+            <h3>1. Far-Left Position (Nut / Frets 1–6)</h3>
             <p className="muted-text">
-              Hold the Neck phone in your left hand in <strong>landscape</strong> mode at your
-              comfortable playing angle, then capture baseline tilt.
+              Hold the Neck phone in your left hand in <strong>landscape</strong> at your farthest
+              comfortable left reach (like reaching the top of a real guitar neck).
             </p>
             <div className="sensor-readout">
               {hasSensor ? (
                 <>
+                  <span>Yaw (α): <strong>{liveAlpha.toFixed(1)}°</strong></span>
                   <span>Beta: <strong>{liveBeta.toFixed(1)}°</strong></span>
-                  <span>Gamma: <strong>{liveGamma.toFixed(1)}°</strong></span>
                 </>
               ) : (
                 <span className="muted-text">
-                  Tilt sensor not detected yet (desktop or blocked). You can still continue.
+                  Orientation sensor not detected (desktop). You can still continue and use ◀ / ▶ buttons.
                 </span>
               )}
             </div>
-            <button type="button" className="primary-btn full-width" onClick={handleCaptureNeutral}>
-              Capture Neutral Rest
+            <button type="button" className="primary-btn full-width" onClick={handleCaptureLeft}>
+              Capture Left (Frets 1–6)
             </button>
           </div>
         )}
 
         {step === 2 && (
           <div className="wizard-body">
-            <h3>2. Lowest Position (Nut / Fret 1)</h3>
+            <h3>2. Move Right Toward Body (Frets 10–15)</h3>
             <p className="muted-text">
-              Tap or slide on the left side where your index finger naturally reaches Fret 1.
+              Slide/pivot the Neck phone right toward the Body phone on your lap. Moving between
+              these two spots scrolls the 6-fret window smoothly with a haptic tick per fret!
             </p>
-            <div
-              className="cal-bar"
-              onPointerDown={(e) => handleBarTouch(e, 'min')}
-              onPointerMove={(e) => {
-                if (e.buttons > 0) handleBarTouch(e, 'min');
-              }}
-            >
-              <span className="cal-bar-label left">NUT</span>
-              <span className="cal-bar-label right">BRIDGE</span>
-              <div
-                className="cal-marker is-min"
-                style={{ left: `${draft.minTouchNorm * 100}%` }}
-              >
-                <span>F1</span>
-              </div>
+
+            <label className="toggle-row">
+              <input
+                type="checkbox"
+                checked={draft.motionSlideEnabled}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, motionSlideEnabled: e.target.checked }))
+                }
+              />
+              <span>Enable left-to-right fret sliding</span>
+            </label>
+
+            <div className="sensor-readout">
+              {hasSensor ? (
+                <span>
+                  Yaw shift from left: <strong>{yawDeltaDeg.toFixed(1)}°</strong>
+                </span>
+              ) : (
+                <span className="muted-text">No live yaw sensor — default 45° arc ready.</span>
+              )}
             </div>
-            <p className="cal-meta">
-              Captured Min: <strong>{Math.round(draft.minTouchNorm * 100)}%</strong>
-            </p>
-            <div className="wizard-actions">
-              <button type="button" className="secondary-btn" onClick={() => setStep(1)}>
-                Back
+
+            <div className="wizard-actions wizard-actions--stack">
+              <button
+                type="button"
+                className="primary-btn full-width"
+                disabled={!hasSensor}
+                onClick={() => handleCaptureRight(false)}
+              >
+                Capture Right ({hasSensor ? `${Math.abs(yawDeltaDeg).toFixed(0)}° arc` : 'N/A'})
               </button>
-              <button type="button" className="primary-btn" onClick={() => setStep(3)}>
-                Next: Highest Fret
+              <button
+                type="button"
+                className="secondary-btn full-width"
+                onClick={() => handleCaptureRight(true)}
+              >
+                Use Default 45° Arc
               </button>
             </div>
           </div>
@@ -169,15 +203,16 @@ export function CalibrationWizard({
 
         {step === 3 && (
           <div className="wizard-body">
-            <h3>3. Highest Position (Fret 12)</h3>
+            <h3>3. Playable Touch Span (Optional)</h3>
             <p className="muted-text">
-              Tap or slide on the right side where your hand comfortably reaches Fret 12.
+              By default all 6 visible frets use the full screen width. Drag either marker if you
+              want to shrink the horizontal touch zone to avoid bezel edges.
             </p>
             <div
               className="cal-bar"
-              onPointerDown={(e) => handleBarTouch(e, 'max')}
+              onPointerDown={handleBarTouch}
               onPointerMove={(e) => {
-                if (e.buttons > 0) handleBarTouch(e, 'max');
+                if (e.buttons > 0) handleBarTouch(e);
               }}
             >
               <div
@@ -191,22 +226,26 @@ export function CalibrationWizard({
                 className="cal-marker is-min"
                 style={{ left: `${draft.minTouchNorm * 100}%` }}
               >
-                <span>F1</span>
+                <span>L</span>
               </div>
               <div
                 className="cal-marker is-max"
                 style={{ left: `${draft.maxTouchNorm * 100}%` }}
               >
-                <span>F12</span>
+                <span>R</span>
               </div>
             </div>
             <p className="cal-meta">
-              Playable span: <strong>{Math.round(Math.min(draft.minTouchNorm, draft.maxTouchNorm) * 100)}%</strong> to{' '}
+              Span: <strong>{Math.round(Math.min(draft.minTouchNorm, draft.maxTouchNorm) * 100)}%</strong> –{' '}
               <strong>{Math.round(Math.max(draft.minTouchNorm, draft.maxTouchNorm) * 100)}%</strong>
             </p>
             <div className="wizard-actions">
-              <button type="button" className="secondary-btn" onClick={() => setStep(2)}>
-                Back
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setDraft((prev) => ({ ...prev, minTouchNorm: 0.02, maxTouchNorm: 0.98 }))}
+              >
+                Full Width
               </button>
               <button type="button" className="primary-btn" onClick={() => setStep(4)}>
                 Next: Tilt Bend
@@ -217,10 +256,10 @@ export function CalibrationWizard({
 
         {step === 4 && (
           <div className="wizard-body">
-            <h3>4. Max Tilt / Bend (Optional)</h3>
+            <h3>4. Max Tilt / Pitch Bend (Optional)</h3>
             <p className="muted-text">
-              Tilt the Neck phone upward/sideways to your preferred maximum pitch bend (+2
-              semitones), or keep the default 25° threshold.
+              Tilt the Neck phone up to set your maximum pitch bend (+2 semitones), or keep the
+              default 25° threshold.
             </p>
 
             <label className="toggle-row">
@@ -237,7 +276,7 @@ export function CalibrationWizard({
             <div className="sensor-readout">
               {hasSensor ? (
                 <span>
-                  Current tilt from neutral: <strong>{liveDeltaDeg.toFixed(1)}°</strong>
+                  Current tilt from rest: <strong>{liveTiltDeltaDeg.toFixed(1)}°</strong>
                 </span>
               ) : (
                 <span className="muted-text">No live tilt sensor — using default 25°.</span>
@@ -249,9 +288,9 @@ export function CalibrationWizard({
                 type="button"
                 className="primary-btn full-width"
                 disabled={!hasSensor}
-                onClick={() => finalizeCalibration(liveDeltaDeg, draft.tiltEnabled)}
+                onClick={() => finalizeCalibration(liveTiltDeltaDeg, draft.tiltEnabled)}
               >
-                Capture Tilt ({hasSensor ? `${Math.round(clamp(liveDeltaDeg, 10, 60))}°` : 'N/A'}) &amp; Finish
+                Capture Tilt ({hasSensor ? `${Math.round(clamp(liveTiltDeltaDeg, 10, 60))}°` : 'N/A'}) &amp; Finish
               </button>
               <button
                 type="button"

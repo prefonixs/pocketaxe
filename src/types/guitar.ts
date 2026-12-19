@@ -2,22 +2,22 @@ export type Role = 'neck' | 'body';
 
 export type TonePreset = 'acoustic' | 'electric';
 
-export type NeckPlayMode = 'chords' | 'frets';
-
 export type ChordId = 'Em' | 'G' | 'C' | 'D' | 'Am' | 'E' | 'Open';
+
+export type FretArray = [
+  number | null,
+  number | null,
+  number | null,
+  number | null,
+  number | null,
+  number | null,
+];
 
 export interface ChordDefinition {
   id: ChordId;
   label: string;
   /** Index 0 = Low E (string 6), index 5 = High e (string 1). null = muted. */
-  frets: [
-    number | null,
-    number | null,
-    number | null,
-    number | null,
-    number | null,
-    number | null,
-  ];
+  frets: FretArray;
 }
 
 export interface GuitarStringInfo {
@@ -32,6 +32,8 @@ export interface GuitarStringInfo {
  */
 export interface GuitarStatePacket {
   fret: number;
+  /** Exact per-string fretting from multi-touch Neck (0 = open, null = muted). */
+  frets?: FretArray;
   chord: ChordId | null;
   bend: number;
   mute: boolean;
@@ -39,11 +41,17 @@ export interface GuitarStatePacket {
 }
 
 export interface NeckCalibration {
+  /** Yaw angle (alpha) at far-left reach (Nut / Frets 1–6). */
+  leftAlpha: number;
+  /** Yaw angle (alpha) when moved right toward Body (High Frets 10–15). */
+  rightAlpha: number;
+  /** Enable left-to-right phone motion to slide the 6-fret window. */
+  motionSlideEnabled: boolean;
   neutralBeta: number;
   neutralGamma: number;
-  /** 0..1 normalized horizontal position for lowest playable fret (Nut / Fret 1). */
+  /** 0..1 normalized horizontal position for playable touch span start. */
   minTouchNorm: number;
-  /** 0..1 normalized horizontal position for highest playable fret (Bridge / Fret 12). */
+  /** 0..1 normalized horizontal position for playable touch span end. */
   maxTouchNorm: number;
   /** Tilt angle delta (degrees) mapped to full +2 semitone bend. */
   maxTiltBendDeg: number;

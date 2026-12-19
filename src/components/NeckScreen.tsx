@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CHORDS } from '../data/chords';
+import { CHORD_MAP, CHORDS, STRINGS } from '../data/chords';
 import {
   DEFAULT_NECK_CALIBRATION,
   getOrCreateDeviceId,
@@ -9,22 +9,33 @@ import {
 import type {
   ChordId,
   ConnectionStatus,
+  FretArray,
   LatencyStats,
   NeckCalibration,
-  NeckPlayMode,
   SavedPairProfile,
 } from '../types/guitar';
 import { PeerManager } from '../webrtc/PeerManager';
-import { CalibrationWizard } from './CalibrationWizard';
+import { CalibrationWizard, shortestSignedAngle } from './CalibrationWizard';
 import { PairingPanel } from './PairingPanel';
 
 interface NeckScreenProps {
   onBack: () => void;
 }
 
-const INLAY_FRETS = new Set([3, 5, 7, 9, 12]);
+interface ActiveFinger {
+  pointerId: number;
+  stringIndex: number;
+  fret: number;
+}
+
+const VISIBLE_FRETS = 6;
+const MAX_BASE_FRET = 10; // Frets 10..15
+const INLAY_SINGLE = new Set([3, 5, 7, 9, 15]);
 const TILT_DEADZONE_DEG = 5;
 const BEND_SEND_INTERVAL_MS = 33;
+const SLIDE_HYSTERESIS = 0.18;
+
+const GUIDE_OPTIONS: readonly ChordId[] = ['Em', 'G', 'C', 'D', 'Am', 'E'];
 
 function triggerHapticTick(): void {
   try {
@@ -34,12 +45,43 @@ function triggerHapticTick(): void {
   }
 }
 
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+function computeFretArrayFromFingers(
+  fingers: ActiveFinger[],
+  guideChord: ChordId | null,
+  holdGuide: boolean,
+): FretArray {
+  if (holdGuide && guideChord) {
+    return [...CHORD_MAP[guideChord].frets] as FretArray;
+  }
+
+  const out: FretArray = [0, 0, 0, 0, 0, 0];
+  for (const f of fingers) {
+    const current = out[f.stringIndex] ?? 0;
+    if (f.fret > current) {
+      out[f.stringIndex] = f.fret;
+    }
+  }
+  return out;
+}
+
+function arraysEqual(a: FretArray, b: FretArray): boolean {
+  for (let i = 0; i < 6; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export function NeckScreen({ onBack }: NeckScreenProps) {
   const peerRef = useRef<PeerManager | null>(null);
   const localDeviceIdRef = useRef<string>(getOrCreateDeviceId());
-  const mutePointerIdRef = useRef<number | null>(null);
-  const chordStripRef = useRef<HTMLDivElement | null>(null);
   const fretboardRef = useRef<HTMLDivElement | null>(null);
+  const fingersRef = useRef<Map<number, ActiveFinger>>(new Map());
+  const lastSentFretsRef = useRef<FretArray>([0, 0, 0, 0, 0, 0]);
+  const lastBendSentRef = useRef<{ value: number; ts: number }>({ value: 0, ts: 0 });
 
   const [pairModalOpen, setPairModalOpen] = useState(false);
   const [connStatus, setConnStatus] = useState<ConnectionStatus>('idle');
@@ -57,57 +99,87 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [resyncPromptProfile, setResyncPromptProfile] = useState<SavedPairProfile | null>(null);
 
-  // Playing state
-  const [playMode, setPlayMode] = useState<NeckPlayMode>('chords');
-  const [activeChord, setActiveChord] = useState<ChordId>('Em');
-  const [activeFret, setActiveFret] = useState<number>(0);
+  // Sliding 6-fret window state (1..10 -> shows baseFret .. baseFret + 5)
+  const [baseFret, setBaseFret] = useState<number>(1);
+  const [motionEnabled, setMotionEnabled] = useState<boolean>(true);
+  const [activeFingers, setActiveFingers] = useState<ActiveFinger[]>([]);
   const [bend, setBend] = useState<number>(0);
-  const [muted, setMuted] = useState(false);
 
-  // Refs for low-latency event handlers
-  const playModeRef = useRef<NeckPlayMode>(playMode);
-  const activeChordRef = useRef<ChordId>(activeChord);
-  const activeFretRef = useRef<number>(activeFret);
-  const bendRef = useRef<number>(bend);
-  const mutedRef = useRef<boolean>(muted);
+  // Optional beginner Chord Guide overlay
+  const [guideOpen, setGuideOpen] = useState<boolean>(false);
+  const [guideChord, setGuideChord] = useState<ChordId | null>(null);
+  const [holdGuide, setHoldGuide] = useState<boolean>(false);
+
+  // Refs for low-latency sensor & pointer callbacks
+  const baseFretRef = useRef<number>(baseFret);
+  const motionEnabledRef = useRef<boolean>(motionEnabled);
   const calibrationRef = useRef<NeckCalibration>(calibration);
-  const lastBendSentRef = useRef<{ value: number; ts: number }>({ value: 0, ts: 0 });
+  const bendRef = useRef<number>(bend);
+  const guideChordRef = useRef<ChordId | null>(guideChord);
+  const holdGuideRef = useRef<boolean>(holdGuide);
 
   useEffect(() => {
-    playModeRef.current = playMode;
-  }, [playMode]);
+    baseFretRef.current = baseFret;
+  }, [baseFret]);
 
   useEffect(() => {
-    activeChordRef.current = activeChord;
-  }, [activeChord]);
+    motionEnabledRef.current = motionEnabled;
+  }, [motionEnabled]);
 
   useEffect(() => {
-    activeFretRef.current = activeFret;
-  }, [activeFret]);
+    calibrationRef.current = calibration;
+  }, [calibration]);
 
   useEffect(() => {
     bendRef.current = bend;
   }, [bend]);
 
   useEffect(() => {
-    mutedRef.current = muted;
-  }, [muted]);
+    guideChordRef.current = guideChord;
+  }, [guideChord]);
 
   useEffect(() => {
-    calibrationRef.current = calibration;
-  }, [calibration]);
+    holdGuideRef.current = holdGuide;
+  }, [holdGuide]);
 
-  const sendStatePacket = useCallback(
-    (mode: NeckPlayMode, chord: ChordId, fret: number, bendVal: number, isMuted: boolean) => {
+  const sendFretState = useCallback(
+    (frets: FretArray, bendVal: number, chord: ChordId | null = null) => {
+      let highest = 0;
+      for (const f of frets) {
+        if (f !== null && f > highest) highest = f;
+      }
       peerRef.current?.sendState({
-        fret: mode === 'frets' ? fret : 0,
-        chord: mode === 'chords' ? chord : null,
+        fret: highest,
+        frets,
+        chord,
         bend: Math.round(bendVal * 100) / 100,
-        mute: isMuted,
+        mute: false,
         ts: Date.now(),
       });
     },
     [],
+  );
+
+  const syncFingersAndSend = useCallback(
+    (force = false) => {
+      const list = Array.from(fingersRef.current.values());
+      setActiveFingers(list);
+
+      const nextFrets = computeFretArrayFromFingers(
+        list,
+        guideChordRef.current,
+        holdGuideRef.current,
+      );
+      if (force || !arraysEqual(nextFrets, lastSentFretsRef.current)) {
+        lastSentFretsRef.current = nextFrets;
+        sendFretState(
+          nextFrets,
+          bendRef.current,
+          holdGuideRef.current ? guideChordRef.current : null,
+        );
+      }
+    },
+    [sendFretState],
   );
 
   useEffect(() => {
@@ -117,7 +189,6 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
       onStatusChange: (status) => {
         setConnStatus(status);
         if (status === 'disconnected' || status === 'idle') {
-          setMuted(false);
           setActivePairId(null);
         }
       },
@@ -137,7 +208,7 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
         }
       },
       onStatePacket: () => {
-        // Neck is the sender
+        // Neck is sender
       },
       onLatencyChange: setLatency,
       onError: setPairError,
@@ -150,36 +221,58 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
     };
   }, []);
 
-  // DeviceOrientation tilt pitch bend listener
+  // DeviceOrientation drives BOTH left-to-right fret sliding AND upward tilt pitch bend
   useEffect(() => {
     const onOrientation = (e: DeviceOrientationEvent) => {
       const cal = calibrationRef.current;
-      if (!cal.tiltEnabled || e.beta === null || e.gamma === null) {
-        return;
+
+      // 1. Left-to-right yaw motion shifts the 6-fret window
+      if (motionEnabledRef.current && cal.motionSlideEnabled && e.alpha !== null) {
+        const totalArc = shortestSignedAngle(cal.leftAlpha, cal.rightAlpha);
+        if (Math.abs(totalArc) >= 8) {
+          const currentShift = shortestSignedAngle(cal.leftAlpha, e.alpha);
+          const progress = clamp(currentShift / totalArc, 0, 1);
+          const targetFloat = 1 + progress * (MAX_BASE_FRET - 1);
+          const currentBase = baseFretRef.current;
+
+          let nextBase = currentBase;
+          if (targetFloat > currentBase + 0.5 + SLIDE_HYSTERESIS) {
+            nextBase = Math.min(MAX_BASE_FRET, Math.round(targetFloat));
+          } else if (targetFloat < currentBase - 0.5 - SLIDE_HYSTERESIS) {
+            nextBase = Math.max(1, Math.round(targetFloat));
+          }
+
+          if (nextBase !== currentBase) {
+            baseFretRef.current = nextBase;
+            setBaseFret(nextBase);
+            triggerHapticTick();
+          }
+        }
       }
 
-      const delta = Math.hypot(e.beta - cal.neutralBeta, e.gamma - cal.neutralGamma);
-      const effectiveDelta = Math.max(0, delta - TILT_DEADZONE_DEG);
-      const maxRange = Math.max(10, cal.maxTiltBendDeg - TILT_DEADZONE_DEG);
-      const nextBend = Math.min(2, Math.round((effectiveDelta / maxRange) * 200) / 100);
+      // 2. Tilt pitch bend
+      if (cal.tiltEnabled && e.beta !== null && e.gamma !== null) {
+        const delta = Math.hypot(e.beta - cal.neutralBeta, e.gamma - cal.neutralGamma);
+        const effectiveDelta = Math.max(0, delta - TILT_DEADZONE_DEG);
+        const maxRange = Math.max(10, cal.maxTiltBendDeg - TILT_DEADZONE_DEG);
+        const nextBend = Math.min(2, Math.round((effectiveDelta / maxRange) * 200) / 100);
 
-      setBend(nextBend);
-      bendRef.current = nextBend;
+        setBend(nextBend);
+        bendRef.current = nextBend;
 
-      const now = performance.now();
-      const prev = lastBendSentRef.current;
-      if (
-        Math.abs(nextBend - prev.value) >= 0.05 &&
-        now - prev.ts >= BEND_SEND_INTERVAL_MS
-      ) {
-        lastBendSentRef.current = { value: nextBend, ts: now };
-        sendStatePacket(
-          playModeRef.current,
-          activeChordRef.current,
-          activeFretRef.current,
-          nextBend,
-          mutedRef.current,
-        );
+        const now = performance.now();
+        const prev = lastBendSentRef.current;
+        if (
+          Math.abs(nextBend - prev.value) >= 0.05 &&
+          now - prev.ts >= BEND_SEND_INTERVAL_MS
+        ) {
+          lastBendSentRef.current = { value: nextBend, ts: now };
+          sendFretState(
+            lastSentFretsRef.current,
+            nextBend,
+            holdGuideRef.current ? guideChordRef.current : null,
+          );
+        }
       }
     };
 
@@ -187,7 +280,92 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
     return () => {
       window.removeEventListener('deviceorientation', onOrientation);
     };
-  }, [sendStatePacket]);
+  }, [sendFretState]);
+
+  const mapPointerToStringAndFret = useCallback(
+    (clientX: number, clientY: number): { stringIndex: number; fret: number } | null => {
+      const board = fretboardRef.current;
+      if (!board) return null;
+      const rect = board.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+
+      const yNorm = clamp((clientY - rect.top) / rect.height, 0, 0.9999);
+      const stringIndex = Math.floor(yNorm * STRINGS.length);
+
+      const { minTouchNorm, maxTouchNorm } = calibrationRef.current;
+      const span = Math.max(0.35, maxTouchNorm - minTouchNorm);
+      const xRaw = (clientX - rect.left) / rect.width;
+      const xNorm = clamp((xRaw - minTouchNorm) / span, 0, 0.9999);
+      const col = Math.floor(xNorm * VISIBLE_FRETS);
+      const fret = baseFretRef.current + col;
+
+      return { stringIndex, fret };
+    },
+    [],
+  );
+
+  const handleFretboardPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const pos = mapPointerToStringAndFret(e.clientX, e.clientY);
+      if (!pos) return;
+
+      fingersRef.current.set(e.pointerId, {
+        pointerId: e.pointerId,
+        stringIndex: pos.stringIndex,
+        fret: pos.fret,
+      });
+      triggerHapticTick();
+      syncFingersAndSend();
+    },
+    [mapPointerToStringAndFret, syncFingersAndSend],
+  );
+
+  const handleFretboardPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const prev = fingersRef.current.get(e.pointerId);
+      if (!prev) return;
+      e.preventDefault();
+
+      const pos = mapPointerToStringAndFret(e.clientX, e.clientY);
+      if (!pos) return;
+
+      if (pos.stringIndex !== prev.stringIndex || pos.fret !== prev.fret) {
+        fingersRef.current.set(e.pointerId, {
+          pointerId: e.pointerId,
+          stringIndex: pos.stringIndex,
+          fret: pos.fret,
+        });
+        triggerHapticTick();
+        syncFingersAndSend();
+      }
+    },
+    [mapPointerToStringAndFret, syncFingersAndSend],
+  );
+
+  const handleFretboardPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (fingersRef.current.delete(e.pointerId)) {
+        syncFingersAndSend();
+      }
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    },
+    [syncFingersAndSend],
+  );
+
+  const shiftBaseFret = useCallback((delta: number) => {
+    setBaseFret((prev) => {
+      const next = clamp(prev + delta, 1, MAX_BASE_FRET);
+      if (next !== prev) {
+        baseFretRef.current = next;
+        triggerHapticTick();
+      }
+      return next;
+    });
+  }, []);
 
   const handleAcceptOffer = useCallback(async (offerCode: string) => {
     const peer = peerRef.current;
@@ -198,7 +376,7 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
       const code = await peer.acceptOfferAndCreateAnswer(offerCode);
       setAnswerCode(code);
     } catch {
-      // Error surfaced via callback
+      // Surfaced via callback
     }
   }, []);
 
@@ -206,7 +384,6 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
     peerRef.current?.disconnect();
     setAnswerCode(null);
     setPairError(null);
-    setMuted(false);
     setActivePairId(null);
     setResyncPromptProfile(null);
   }, []);
@@ -215,6 +392,7 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
     if (resyncPromptProfile) {
       setCalibration(resyncPromptProfile.neckCalibration);
       calibrationRef.current = resyncPromptProfile.neckCalibration;
+      setMotionEnabled(resyncPromptProfile.neckCalibration.motionSlideEnabled);
     }
     setResyncPromptProfile(null);
   }, [resyncPromptProfile]);
@@ -229,6 +407,7 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
     (nextCal: NeckCalibration) => {
       setCalibration(nextCal);
       calibrationRef.current = nextCal;
+      setMotionEnabled(nextCal.motionSlideEnabled);
       setWizardOpen(false);
       if (activePairId) {
         saveProfile({
@@ -243,327 +422,252 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
     [activePairId],
   );
 
-  const handleModeChange = useCallback(
-    (nextMode: NeckPlayMode) => {
-      setPlayMode(nextMode);
-      playModeRef.current = nextMode;
-      triggerHapticTick();
-      sendStatePacket(
-        nextMode,
-        activeChordRef.current,
-        activeFretRef.current,
-        bendRef.current,
-        mutedRef.current,
-      );
-    },
-    [sendStatePacket],
-  );
-
-  const selectChordAtClientX = useCallback(
-    (clientX: number) => {
-      const container = chordStripRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      const norm = (clientX - rect.left) / Math.max(rect.width, 1);
-      const idx = Math.min(CHORDS.length - 1, Math.max(0, Math.floor(norm * CHORDS.length)));
-      const chord = CHORDS[idx].id;
-      if (chord !== activeChordRef.current) {
-        setActiveChord(chord);
-        activeChordRef.current = chord;
-        triggerHapticTick();
-        sendStatePacket('chords', chord, 0, bendRef.current, mutedRef.current);
+  const handleSelectGuide = useCallback(
+    (chord: ChordId | null) => {
+      setGuideChord(chord);
+      guideChordRef.current = chord;
+      if (chord === null) {
+        setHoldGuide(false);
+        holdGuideRef.current = false;
+      }
+      if (holdGuideRef.current) {
+        syncFingersAndSend(true);
       }
     },
-    [sendStatePacket],
+    [syncFingersAndSend],
   );
 
-  const selectFretAtClientX = useCallback(
-    (clientX: number) => {
-      const board = fretboardRef.current;
-      if (!board) return;
-      const rect = board.getBoundingClientRect();
-      const norm = (clientX - rect.left) / Math.max(rect.width, 1);
-      const { minTouchNorm, maxTouchNorm, fretCount } = calibrationRef.current;
-      let fret = 0;
-      if (norm >= minTouchNorm) {
-        const span = Math.max(0.2, maxTouchNorm - minTouchNorm);
-        const rel = Math.min(0.9999, Math.max(0, (norm - minTouchNorm) / span));
-        fret = Math.floor(rel * fretCount) + 1;
-      }
-
-      if (fret !== activeFretRef.current) {
-        setActiveFret(fret);
-        activeFretRef.current = fret;
-        triggerHapticTick();
-        sendStatePacket('frets', activeChordRef.current, fret, bendRef.current, mutedRef.current);
-      }
-    },
-    [sendStatePacket],
-  );
-
-  const handleChordPointerDown = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
-      const container = chordStripRef.current;
-      if (container) {
-        const rect = container.getBoundingClientRect();
-        const norm = (e.clientX - rect.left) / Math.max(rect.width, 1);
-        const idx = Math.min(CHORDS.length - 1, Math.max(0, Math.floor(norm * CHORDS.length)));
-        const chord = CHORDS[idx].id;
-        setActiveChord(chord);
-        activeChordRef.current = chord;
-        triggerHapticTick();
-        sendStatePacket('chords', chord, 0, bendRef.current, mutedRef.current);
-      }
-    },
-    [sendStatePacket],
-  );
-
-  const handleChordPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-      e.preventDefault();
-      selectChordAtClientX(e.clientX);
-    },
-    [selectChordAtClientX],
-  );
-
-  const handleFretPointerDown = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
-      const board = fretboardRef.current;
-      if (!board) return;
-      const rect = board.getBoundingClientRect();
-      const norm = (e.clientX - rect.left) / Math.max(rect.width, 1);
-      const { minTouchNorm, maxTouchNorm, fretCount } = calibrationRef.current;
-      let fret = 0;
-      if (norm >= minTouchNorm) {
-        const span = Math.max(0.2, maxTouchNorm - minTouchNorm);
-        const rel = Math.min(0.9999, Math.max(0, (norm - minTouchNorm) / span));
-        fret = Math.floor(rel * fretCount) + 1;
-      }
-      setActiveFret(fret);
-      activeFretRef.current = fret;
-      triggerHapticTick();
-      sendStatePacket('frets', activeChordRef.current, fret, bendRef.current, mutedRef.current);
-    },
-    [sendStatePacket],
-  );
-
-  const handleFretPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-      e.preventDefault();
-      selectFretAtClientX(e.clientX);
-    },
-    [selectFretAtClientX],
-  );
-
-  const handlePointerRelease = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-  }, []);
-
-  const handleMuteDown = useCallback(
-    (e: React.PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
-      mutePointerIdRef.current = e.pointerId;
-      mutedRef.current = true;
-      setMuted(true);
-      sendStatePacket(
-        playModeRef.current,
-        activeChordRef.current,
-        activeFretRef.current,
-        bendRef.current,
-        true,
-      );
-    },
-    [sendStatePacket],
-  );
-
-  const handleMuteUp = useCallback(
-    (e: React.PointerEvent<HTMLButtonElement>) => {
-      if (mutePointerIdRef.current !== null && e.pointerId !== mutePointerIdRef.current) {
-        return;
-      }
-      mutePointerIdRef.current = null;
-      mutedRef.current = false;
-      setMuted(false);
-      sendStatePacket(
-        playModeRef.current,
-        activeChordRef.current,
-        activeFretRef.current,
-        bendRef.current,
-        false,
-      );
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    },
-    [sendStatePacket],
-  );
+  const handleToggleHoldGuide = useCallback(() => {
+    setHoldGuide((prev) => {
+      const next = !prev;
+      holdGuideRef.current = next;
+      syncFingersAndSend(true);
+      return next;
+    });
+  }, [syncFingersAndSend]);
 
   const isConnected = connStatus === 'connected';
-  const frets = Array.from({ length: calibration.fretCount }, (_, i) => i + 1);
-  const bendPercent = Math.round((bend / 2) * 100);
+  const visibleFrets = Array.from({ length: VISIBLE_FRETS }, (_, i) => baseFret + i);
+  const guideFrets = guideChord ? CHORD_MAP[guideChord].frets : null;
+
+  // Build quick lookup of pressed positions inside the visible 6-fret window
+  const pressedSet = new Set<string>();
+  for (const f of activeFingers) {
+    pressedSet.add(`${f.stringIndex}:${f.fret}`);
+  }
 
   return (
-    <main className="neck-screen">
-      <header className="top-bar neck-top-bar">
-        <button type="button" className="icon-btn" onClick={onBack} aria-label="Back to roles">
-          &larr; Roles
+    <main className="neck-real-screen">
+      {/* Slim translucent top bezel */}
+      <header className="guitar-hud-bar">
+        <button type="button" className="hud-btn" onClick={onBack} aria-label="Back to roles">
+          &larr;
         </button>
 
-        <div className="preset-toggle" role="group" aria-label="Neck play mode">
+        <div className="hud-group">
           <button
             type="button"
-            className={`preset-btn ${playMode === 'chords' ? 'is-active' : ''}`}
-            onClick={() => handleModeChange('chords')}
-            aria-pressed={playMode === 'chords'}
+            className="hud-btn"
+            onClick={() => shiftBaseFret(-1)}
+            disabled={baseFret <= 1}
+            aria-label="Shift neck left (lower frets)"
           >
-            Easy Chords
+            ◀
           </button>
+          <span className="hud-fret-range">
+            F{baseFret}–{baseFret + VISIBLE_FRETS - 1}
+          </span>
           <button
             type="button"
-            className={`preset-btn ${playMode === 'frets' ? 'is-active' : ''}`}
-            onClick={() => handleModeChange('frets')}
-            aria-pressed={playMode === 'frets'}
+            className="hud-btn"
+            onClick={() => shiftBaseFret(1)}
+            disabled={baseFret >= MAX_BASE_FRET}
+            aria-label="Shift neck right (higher frets)"
           >
-            Free Frets
+            ▶
           </button>
         </div>
 
-        <div className="neck-header-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setWizardOpen(true)}
-            aria-label="Calibrate neck"
-          >
-            Calibrate
-          </button>
+        <button
+          type="button"
+          className={`hud-btn ${motionEnabled ? 'is-on' : ''}`}
+          onClick={() => setMotionEnabled((m) => !m)}
+          title="Toggle left-to-right motion fret sliding"
+        >
+          {motionEnabled ? 'Slide ON' : 'Locked'}
+        </button>
 
-          <button
-            type="button"
-            className={`pair-pill-btn ${isConnected ? 'is-connected' : ''}`}
-            onClick={() => setPairModalOpen(true)}
-          >
-            <span className="pair-dot" aria-hidden="true" />
-            {isConnected
-              ? latency.rttMs !== null
-                ? `${latency.rttMs}ms`
-                : 'Live'
-              : 'Pair'}
-          </button>
-        </div>
+        <button
+          type="button"
+          className={`hud-btn ${guideChord ? 'is-on' : ''}`}
+          onClick={() => setGuideOpen((o) => !o)}
+        >
+          {guideChord ? `Guide: ${guideChord}` : 'Guide'}
+        </button>
+
+        <button type="button" className="hud-btn" onClick={() => setWizardOpen(true)}>
+          Cal
+        </button>
+
+        <button
+          type="button"
+          className={`pair-pill-btn ${isConnected ? 'is-connected' : ''}`}
+          onClick={() => setPairModalOpen(true)}
+        >
+          <span className="pair-dot" aria-hidden="true" />
+          {isConnected ? (latency.rttMs !== null ? `${latency.rttMs}ms` : 'Live') : 'Pair'}
+        </button>
       </header>
 
-      <div className="neck-status-strip">
-        <span className="neck-status-active">
-          {playMode === 'chords'
-            ? `Chord: ${activeChord}`
-            : activeFret === 0
-              ? 'Open Strings (0)'
-              : `Fret ${activeFret} (Barre)`}
-        </span>
-        <div className="bend-meter-wrap">
-          <span className="bend-label">Bend {bend > 0 ? `+${bend.toFixed(1)}st` : '0.0st'}</span>
-          <div className="velocity-meter">
-            <div className="velocity-fill bend-fill" style={{ width: `${bendPercent}%` }} />
-          </div>
-        </div>
-        {!isConnected && (
-          <button type="button" className="text-btn compact-text-btn" onClick={() => setPairModalOpen(true)}>
-            Not paired — tap to connect
-          </button>
-        )}
-      </div>
-
-      <div className="body-play-area neck-play-area">
-        <div className="neck-surface-wrap">
-          {playMode === 'chords' ? (
-            <section
-              ref={chordStripRef}
-              className="neck-chord-rail"
-              onPointerDown={handleChordPointerDown}
-              onPointerMove={handleChordPointerMove}
-              onPointerUp={handlePointerRelease}
-              onPointerCancel={handlePointerRelease}
-              aria-label="Slide or tap chord lanes"
-            >
-              {CHORDS.map((chord) => (
-                <div
-                  key={chord.id}
-                  className={`neck-chord-lane ${activeChord === chord.id ? 'is-active' : ''}`}
-                >
-                  <span className="neck-chord-lane-label">{chord.label}</span>
-                  <span className="neck-chord-lane-sub">Slide / Tap</span>
-                </div>
-              ))}
-            </section>
-          ) : (
-            <section
-              ref={fretboardRef}
-              className="fretboard-surface"
-              onPointerDown={handleFretPointerDown}
-              onPointerMove={handleFretPointerMove}
-              onPointerUp={handlePointerRelease}
-              onPointerCancel={handlePointerRelease}
-              aria-label="Calibrated 12-fret neck"
-            >
-              <div
-                className="fret-bound-marker"
-                style={{ left: `${calibration.minTouchNorm * 100}%` }}
-                aria-hidden="true"
-              />
-              <div
-                className="fret-bound-marker is-end"
-                style={{ left: `${calibration.maxTouchNorm * 100}%` }}
-                aria-hidden="true"
-              />
-
-              <div className={`fret-cell is-open ${activeFret === 0 ? 'is-active' : ''}`}>
-                <span className="fret-num">0</span>
-                <span className="fret-tag">OPEN</span>
-              </div>
-
-              {frets.map((fretNum) => (
-                <div
-                  key={fretNum}
-                  className={`fret-cell ${activeFret === fretNum ? 'is-active' : ''}`}
-                >
-                  <span className="fret-num">{fretNum}</span>
-                  {INLAY_FRETS.has(fretNum) && (
-                    <span
-                      className={`fret-inlay ${fretNum === 12 ? 'is-double' : ''}`}
-                      aria-hidden="true"
-                    />
-                  )}
-                </div>
-              ))}
-            </section>
-          )}
-        </div>
-
-        <footer className="mute-footer play-mute-rail">
+      {/* Optional floating Chord Guide picker */}
+      {guideOpen && (
+        <div className="guide-drawer">
           <button
             type="button"
-            className={`palm-mute-btn ${muted ? 'is-active' : ''}`}
-            onPointerDown={handleMuteDown}
-            onPointerUp={handleMuteUp}
-            onPointerCancel={handleMuteUp}
-            onContextMenu={(e) => e.preventDefault()}
-            aria-pressed={muted}
+            className={`guide-chip ${guideChord === null ? 'is-active' : ''}`}
+            onClick={() => handleSelectGuide(null)}
           >
-            <span className="palm-mute-dot" aria-hidden="true" />
-            <span>{muted ? 'MUTED' : 'MUTE'}</span>
+            Off
           </button>
-        </footer>
-      </div>
+          {GUIDE_OPTIONS.map((cid) => (
+            <button
+              key={cid}
+              type="button"
+              className={`guide-chip ${guideChord === cid ? 'is-active' : ''}`}
+              onClick={() => handleSelectGuide(cid)}
+            >
+              {CHORDS.find((c) => c.id === cid)?.label ?? cid}
+            </button>
+          ))}
+          {guideChord && (
+            <button
+              type="button"
+              className={`guide-chip guide-chip--hold ${holdGuide ? 'is-active' : ''}`}
+              onClick={handleToggleHoldGuide}
+            >
+              {holdGuide ? 'Holding ✓' : 'Hold Chord'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Full-bleed Realistic Rosewood Guitar Neck */}
+      <section className="guitar-neck-shell" aria-label="Realistic guitar neck">
+        {/* Top cream neck binding with subtle fret numbers */}
+        <div className="neck-binding neck-binding--top" aria-hidden="true">
+          {visibleFrets.map((fretNum) => (
+            <span key={fretNum} className="binding-fret-num">
+              {fretNum}
+            </span>
+          ))}
+        </div>
+
+        <div
+          ref={fretboardRef}
+          className={`real-fretboard ${baseFret === 1 ? 'has-nut' : ''}`}
+          onPointerDown={handleFretboardPointerDown}
+          onPointerMove={handleFretboardPointerMove}
+          onPointerUp={handleFretboardPointerUp}
+          onPointerCancel={handleFretboardPointerUp}
+        >
+          {/* Left ivory bone Nut when at Fret 1 */}
+          {baseFret === 1 && <div className="ivory-nut" aria-hidden="true" />}
+
+          {/* Background fret columns with metallic fret wires & pearloid inlays */}
+          <div className="fret-columns" aria-hidden="true">
+            {visibleFrets.map((fretNum) => (
+              <div key={fretNum} className="real-fret-col">
+                {INLAY_SINGLE.has(fretNum) && <span className="pearl-inlay" />}
+                {fretNum === 12 && (
+                  <div className="pearl-inlay-double">
+                    <span className="pearl-inlay" />
+                    <span className="pearl-inlay" />
+                  </div>
+                )}
+                <span className="fret-wire-bar" />
+              </div>
+            ))}
+          </div>
+
+          {/* 6 lengthwise metallic strings (Low E top -> High e bottom) */}
+          <div className="neck-strings-layer" aria-hidden="true">
+            {STRINGS.map((str) => {
+              const isPressedOnString = activeFingers.some(
+                (f) => f.stringIndex === str.index,
+              );
+              const isMutedByGuide = guideFrets ? guideFrets[str.index] === null : false;
+              return (
+                <div key={str.name} className="neck-string-row">
+                  <span
+                    className={`neck-string-label ${isMutedByGuide ? 'is-muted' : ''}`}
+                  >
+                    {isMutedByGuide ? '×' : str.name}
+                  </span>
+                  <div
+                    className={`real-string-line ${
+                      str.index < 4 ? 'is-wound' : 'is-plain'
+                    } ${isPressedOnString ? 'is-pressed' : ''}`}
+                    style={{ height: `${str.gaugePx}px` }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Guide rings (optional beginner overlay) */}
+          {guideFrets && (
+            <div className="neck-markers-layer" aria-hidden="true">
+              {STRINGS.map((str) => {
+                const targetFret = guideFrets[str.index];
+                if (targetFret === null || targetFret === 0) return null;
+                const colIdx = targetFret - baseFret;
+                if (colIdx < 0 || colIdx >= VISIBLE_FRETS) return null;
+                const isMatched =
+                  holdGuide || pressedSet.has(`${str.index}:${targetFret}`);
+                return (
+                  <div
+                    key={`guide-${str.index}`}
+                    className={`guide-ring ${isMatched ? 'is-matched' : ''}`}
+                    style={{
+                      left: `${((colIdx + 0.5) / VISIBLE_FRETS) * 100}%`,
+                      top: `${((str.index + 0.5) / STRINGS.length) * 100}%`,
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {/* Active fingertip touch dots */}
+          <div className="neck-markers-layer" aria-hidden="true">
+            {activeFingers.map((finger) => {
+              const colIdx = finger.fret - baseFret;
+              if (colIdx < 0 || colIdx >= VISIBLE_FRETS) return null;
+              return (
+                <div
+                  key={finger.pointerId}
+                  className="finger-press-dot"
+                  style={{
+                    left: `${((colIdx + 0.5) / VISIBLE_FRETS) * 100}%`,
+                    top: `${((finger.stringIndex + 0.5) / STRINGS.length) * 100}%`,
+                  }}
+                >
+                  {finger.fret}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Bottom cream binding with subtle position dots & bend indicator */}
+        <div className="neck-binding neck-binding--bottom" aria-hidden="true">
+          <span className="binding-hint">
+            {baseFret > 1 ? '◀ Nut' : 'NUT'} · Move phone left ↔ right to slide frets
+            {bend >= 0.05 ? ` · Bend +${bend.toFixed(1)}st` : ''} ·{' '}
+            {baseFret < MAX_BASE_FRET ? 'High Frets ▶' : 'MAX'}
+          </span>
+        </div>
+      </section>
 
       {pairModalOpen && (
         <div
@@ -597,9 +701,7 @@ export function NeckScreen({ onBack }: NeckScreenProps) {
         >
           <div className="modal-sheet resync-sheet">
             <h2>Saved calibration found.</h2>
-            <p className="muted-text">
-              Saved calibration found. Resync? (Yes / No)
-            </p>
+            <p className="muted-text">Saved calibration found. Resync? (Yes / No)</p>
             <p className="cal-meta">
               Last paired:{' '}
               <strong>

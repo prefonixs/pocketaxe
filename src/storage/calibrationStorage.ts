@@ -4,13 +4,16 @@ const DEVICE_ID_KEY = 'pocketaxe:deviceId';
 const PROFILE_PREFIX = 'pocketaxe:profile:';
 
 export const DEFAULT_NECK_CALIBRATION: NeckCalibration = {
+  leftAlpha: 0,
+  rightAlpha: -45,
+  motionSlideEnabled: true,
   neutralBeta: 0,
   neutralGamma: 0,
-  minTouchNorm: 0.05,
-  maxTouchNorm: 0.95,
+  minTouchNorm: 0.02,
+  maxTouchNorm: 0.98,
   maxTiltBendDeg: 25,
   tiltEnabled: true,
-  fretCount: 12,
+  fretCount: 15,
 };
 
 function generateId(): string {
