@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+.git/
+*.lock
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+*.png
+*.jpg
+*.svg
+*.wav
+*.mp3

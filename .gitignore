@@ -1,0 +1,6 @@
+node_modules
+dist
+.vite
+*.local
+.vercel
+.DS_Store
