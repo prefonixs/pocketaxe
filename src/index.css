@@ -2241,6 +2241,47 @@ button {
   color: #ffffff;
 }
 
+/* Bridge / Palm-Mute moved to the left end (orientation unchanged) */
+.guitar-body-surface.is-bridge-left {
+  flex-direction: row-reverse;
+}
+
+.guitar-body-surface.is-bridge-left .guitar-bridge-mute {
+  border-left: none;
+  border-right: 3px solid rgba(0, 0, 0, 0.45);
+  box-shadow: 6px 0 18px rgba(0, 0, 0, 0.48);
+}
+
+.guitar-body-surface.is-bridge-left .guitar-bridge-mute.is-active {
+  box-shadow:
+    inset 0 0 28px rgba(239, 68, 68, 0.72),
+    6px 0 20px rgba(239, 68, 68, 0.45);
+}
+
+.guitar-body-surface.is-bridge-left .bridge-saddle {
+  left: auto;
+  right: 12px;
+  box-shadow: -2px 0 4px rgba(0, 0, 0, 0.55);
+}
+
+.guitar-body-surface.is-bridge-left .bridge-pins {
+  right: auto;
+  left: 18px;
+}
+
+.guitar-body-surface.is-bridge-left .body-fret-tag {
+  left: auto;
+  right: 8px;
+}
+
+.guitar-body-surface.is-bridge-left .acoustic-soundhole {
+  left: 64%;
+}
+
+.guitar-body-surface.is-bridge-left .acoustic-pickguard {
+  left: 36%;
+}
+
 /* =====================================================================
    MANUAL ROTATE / FORCED LANDSCAPE SHELL & PAIRING DIAGNOSTICS
    ===================================================================== */

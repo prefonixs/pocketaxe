@@ -71,6 +71,15 @@ export function BodyScreen({ onBack, cssRotated = false }: BodyScreenProps) {
   const [remoteBend, setRemoteBend] = useState<number>(0);
   const [palmMuted, setPalmMuted] = useState(false);
   const [remoteMuted, setRemoteMuted] = useState(false);
+  const [bridgeSide, setBridgeSide] = useState<'right' | 'left'>(() => {
+    try {
+      return window.localStorage.getItem('pocketaxe:bridgeSide') === 'left'
+        ? 'left'
+        : 'right';
+    } catch {
+      return 'right';
+    }
+  });
   const [vibrating, setVibrating] = useState<boolean[]>(() =>
     Array.from({ length: STRING_COUNT }, () => false),
   );
@@ -236,6 +245,18 @@ export function BodyScreen({ onBack, cssRotated = false }: BodyScreenProps) {
     setRemoteFrets(null);
     remoteFretsRef.current = null;
     setChordId(nextChord);
+  }, []);
+
+  const handleToggleBridgeSide = useCallback(() => {
+    setBridgeSide((prev) => {
+      const next = prev === 'right' ? 'left' : 'right';
+      try {
+        window.localStorage.setItem('pocketaxe:bridgeSide', next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
   }, []);
 
   const handleStartOffer = useCallback(async () => {
@@ -493,6 +514,15 @@ export function BodyScreen({ onBack, cssRotated = false }: BodyScreenProps) {
           {remoteFrets ? 'Neck Live' : `Chord: ${chordId}`}
         </button>
 
+        <button
+          type="button"
+          className="hud-btn"
+          onClick={handleToggleBridgeSide}
+          title="Move palm-mute bridge to the other side"
+        >
+          Mute: {bridgeSide === 'right' ? 'R ⇄' : 'L ⇄'}
+        </button>
+
         {remoteBend >= 0.05 && (
           <span className="bend-pill">+{remoteBend.toFixed(1)}st</span>
         )}
@@ -524,7 +554,9 @@ export function BodyScreen({ onBack, cssRotated = false }: BodyScreenProps) {
       )}
 
       {/* Full-bleed Photorealistic Guitar Body */}
-      <section className="guitar-body-surface">
+      <section
+        className={`guitar-body-surface ${bridgeSide === 'left' ? 'is-bridge-left' : ''}`}
+      >
         {/* Decorative body hardware (Soundhole + Rosette + Pickguard OR Twin Humbuckers) */}
         {preset === 'acoustic' ? (
           <div className="acoustic-decor" aria-hidden="true">
