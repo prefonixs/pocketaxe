@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { BodyScreen } from './components/BodyScreen';
-import { NeckPlaceholder } from './components/NeckPlaceholder';
+import { NeckScreen } from './components/NeckScreen';
 import { RoleSelector } from './components/RoleSelector';
 import type { Role } from './types/guitar';
 
@@ -14,7 +14,7 @@ export function App() {
   }
 
   if (view === 'neck') {
-    return <NeckPlaceholder onBack={() => setView('select')} />;
+    return <NeckScreen onBack={() => setView('select')} />;
   }
 
   return <RoleSelector onSelectRole={setView} />;

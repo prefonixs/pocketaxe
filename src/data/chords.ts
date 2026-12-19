@@ -29,6 +29,27 @@ export const CHORD_MAP: Record<ChordId, ChordDefinition> = {
   Open: CHORDS[6],
 };
 
+/**
+ * Maps a single Free Fret position (0..12) to a consonant full E-shape barre chord
+ * so strumming all 6 strings on the Body phone sounds musical anywhere on the neck.
+ */
+export function getFretsForFreeFret(
+  fret: number,
+): [
+  number | null,
+  number | null,
+  number | null,
+  number | null,
+  number | null,
+  number | null,
+] {
+  const f = Math.max(0, Math.round(fret));
+  if (f <= 0) {
+    return [0, 0, 0, 0, 0, 0];
+  }
+  return [f, f + 2, f + 2, f + 1, f, f];
+}
+
 export function getStringFrequency(stringIndex: number, fret: number): number {
   const stringInfo = STRINGS[stringIndex];
   if (!stringInfo) {

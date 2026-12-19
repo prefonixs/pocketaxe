@@ -11,14 +11,15 @@ export function RoleSelector({ onSelectRole }: RoleSelectorProps) {
         <img src="/icon.svg" alt="PocketAxe logo" className="brand-logo" />
         <div>
           <h1 className="brand-title">PocketAxe</h1>
-          <p className="brand-subtitle">Zero-backend dual-phone guitar PWA</p>
+          <p className="brand-subtitle">Landscape dual-phone guitar PWA</p>
         </div>
       </header>
 
       <section className="role-prompt">
         <h2>Choose this phone&apos;s role</h2>
         <p className="muted-text">
-          Phase 1 solo prototype is ready on the <strong>Body</strong> screen.
+          Hold both phones in <strong>landscape</strong> mode — Body on your lap, Neck in your left
+          hand.
         </p>
 
         <div className="role-cards">
@@ -27,7 +28,7 @@ export function RoleSelector({ onSelectRole }: RoleSelectorProps) {
             className="role-card role-card--primary"
             onClick={() => onSelectRole('body')}
           >
-            <span className="role-badge">Playable now</span>
+            <span className="role-badge">Strum &amp; Synth</span>
             <span className="role-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
                 <path d="M4 6h16M4 10h16M4 14h16M4 18h16" />
@@ -36,7 +37,7 @@ export function RoleSelector({ onSelectRole }: RoleSelectorProps) {
             </span>
             <span className="role-name">Body</span>
             <span className="role-desc">
-              6-string strum pad, palm mute, Web Audio synth &amp; solo chord selector.
+              6-string strum pad, left-rail palm mute, Web Audio synth &amp; QR pairing host.
             </span>
           </button>
 
@@ -45,7 +46,7 @@ export function RoleSelector({ onSelectRole }: RoleSelectorProps) {
             className="role-card role-card--secondary"
             onClick={() => onSelectRole('neck')}
           >
-            <span className="role-badge role-badge--muted">Phase 3</span>
+            <span className="role-badge">Calibrated</span>
             <span className="role-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
                 <rect x="3" y="7" width="18" height="10" rx="2" />
@@ -54,14 +55,14 @@ export function RoleSelector({ onSelectRole }: RoleSelectorProps) {
             </span>
             <span className="role-name">Neck</span>
             <span className="role-desc">
-              Fretboard controller, calibration wizard &amp; haptic ticks (coming soon).
+              Easy Chords, calibrated Free Frets, tilt pitch bend &amp; haptic ticks.
             </span>
           </button>
         </div>
       </section>
 
       <footer className="role-footer">
-        <span>Phase 1 &mdash; Audio &amp; Solo Prototype</span>
+        <span>Phase 3 &mdash; Landscape Neck, Calibration &amp; Haptics</span>
       </footer>
     </main>
   );

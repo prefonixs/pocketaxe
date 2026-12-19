@@ -1,7 +1,13 @@
 import type { TonePreset } from '../types/guitar';
 
+interface VoiceOscillator {
+  osc: OscillatorNode;
+  baseDetune: number;
+}
+
 interface ActiveVoice {
   gainNode: GainNode;
+  oscillators: VoiceOscillator[];
   cleanup: () => void;
   timeoutId: number;
 }
@@ -37,6 +43,7 @@ export class GuitarSynth {
   private activeVoices = new Map<number, ActiveVoice>();
   private overdriveCurve: Float32Array<ArrayBuffer> = createOverdriveCurve(6.5);
   private noiseBuffer: AudioBuffer | null = null;
+  private currentBendSemitones = 0;
 
   public async unlock(): Promise<boolean> {
     if (!this.ctx) {
@@ -95,6 +102,24 @@ export class GuitarSynth {
     return this.preset;
   }
 
+  public setBend(semitones: number): void {
+    const clamped = Math.min(2, Math.max(-2, semitones));
+    this.currentBendSemitones = clamped;
+    if (!this.ctx || this.ctx.state !== 'running') return;
+
+    const now = this.ctx.currentTime;
+    const bendCents = clamped * 100;
+    for (const voice of this.activeVoices.values()) {
+      for (const { osc, baseDetune } of voice.oscillators) {
+        try {
+          osc.detune.setTargetAtTime(baseDetune + bendCents, now, 0.02);
+        } catch {
+          // Ignore stopped oscillators
+        }
+      }
+    }
+  }
+
   public dampAll(): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -139,6 +164,7 @@ export class GuitarSynth {
 
     const nodesToDisconnect: AudioNode[] = [];
     const sourcesToStop: (OscillatorNode | AudioBufferSourceNode)[] = [];
+    const oscillators: VoiceOscillator[] = [];
 
     const voiceGain = ctx.createGain();
     voiceGain.gain.setValueAtTime(0.0001, now);
@@ -159,9 +185,31 @@ export class GuitarSynth {
     voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + decaySec);
 
     if (this.preset === 'acoustic') {
-      this.buildAcousticChain(ctx, now, freq, velocity, palmMuted, decaySec, voiceGain, nodesToDisconnect, sourcesToStop);
+      this.buildAcousticChain(
+        ctx,
+        now,
+        freq,
+        velocity,
+        palmMuted,
+        decaySec,
+        voiceGain,
+        nodesToDisconnect,
+        sourcesToStop,
+        oscillators,
+      );
     } else {
-      this.buildElectricChain(ctx, now, freq, velocity, palmMuted, decaySec, voiceGain, nodesToDisconnect, sourcesToStop);
+      this.buildElectricChain(
+        ctx,
+        now,
+        freq,
+        velocity,
+        palmMuted,
+        decaySec,
+        voiceGain,
+        nodesToDisconnect,
+        sourcesToStop,
+        oscillators,
+      );
     }
 
     // Crisp pick-transient noise burst
@@ -225,7 +273,7 @@ export class GuitarSynth {
     }
 
     const timeoutId = window.setTimeout(cleanup, (decaySec + 0.08) * 1000);
-    this.activeVoices.set(stringIndex, { gainNode: voiceGain, cleanup, timeoutId });
+    this.activeVoices.set(stringIndex, { gainNode: voiceGain, oscillators, cleanup, timeoutId });
   }
 
   private buildAcousticChain(
@@ -238,15 +286,19 @@ export class GuitarSynth {
     dest: AudioNode,
     nodesToDisconnect: AudioNode[],
     sourcesToStop: (OscillatorNode | AudioBufferSourceNode)[],
+    oscillators: VoiceOscillator[],
   ): void {
+    const bendCents = this.currentBendSemitones * 100;
+
     const oscTri = ctx.createOscillator();
     oscTri.type = 'triangle';
     oscTri.frequency.setValueAtTime(freq, now);
+    oscTri.detune.setValueAtTime(bendCents, now);
 
     const oscSaw = ctx.createOscillator();
     oscSaw.type = 'sawtooth';
     oscSaw.frequency.setValueAtTime(freq, now);
-    oscSaw.detune.setValueAtTime(2.5, now);
+    oscSaw.detune.setValueAtTime(2.5 + bendCents, now);
 
     const triGain = ctx.createGain();
     triGain.gain.setValueAtTime(0.75, now);
@@ -279,6 +331,10 @@ export class GuitarSynth {
     pluckFilter.connect(bodyResonance);
     bodyResonance.connect(dest);
 
+    oscillators.push(
+      { osc: oscTri, baseDetune: 0 },
+      { osc: oscSaw, baseDetune: 2.5 },
+    );
     sourcesToStop.push(oscTri, oscSaw);
     nodesToDisconnect.push(oscTri, oscSaw, triGain, sawGain, pluckFilter, bodyResonance);
   }
@@ -293,15 +349,19 @@ export class GuitarSynth {
     dest: AudioNode,
     nodesToDisconnect: AudioNode[],
     sourcesToStop: (OscillatorNode | AudioBufferSourceNode)[],
+    oscillators: VoiceOscillator[],
   ): void {
+    const bendCents = this.currentBendSemitones * 100;
+
     const oscMain = ctx.createOscillator();
     oscMain.type = 'sawtooth';
     oscMain.frequency.setValueAtTime(freq, now);
+    oscMain.detune.setValueAtTime(bendCents, now);
 
     const oscDetuned = ctx.createOscillator();
     oscDetuned.type = 'sawtooth';
     oscDetuned.frequency.setValueAtTime(freq, now);
-    oscDetuned.detune.setValueAtTime(7, now);
+    oscDetuned.detune.setValueAtTime(7 + bendCents, now);
 
     const oscMix = ctx.createGain();
     oscMix.gain.setValueAtTime(0.65 * (0.65 + 0.35 * velocity), now);
@@ -335,6 +395,10 @@ export class GuitarSynth {
     midBoost.connect(cabFilter);
     cabFilter.connect(dest);
 
+    oscillators.push(
+      { osc: oscMain, baseDetune: 0 },
+      { osc: oscDetuned, baseDetune: 7 },
+    );
     sourcesToStop.push(oscMain, oscDetuned);
     nodesToDisconnect.push(oscMain, oscDetuned, secondGain, oscMix, shaper, midBoost, cabFilter);
   }
